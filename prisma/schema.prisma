@@ -221,10 +221,12 @@ model Company {
   routings          Routing[]
   productionOrders  ProductionOrder[]
   mrpRuns           MrpRun[]
-  employees         Employee[]
+  employees          Employee[]
+  payrollPolicies    PayrollPolicy[]
+  payrollRuns        PayrollRun[]
+  payrollProfiles    EmployeePayrollProfile[]
   attendanceRecords AttendanceRecord[]
   leaveRequests     LeaveRequest[]
-  payrollRuns       PayrollRun[]
   salesReturns      SalesReturn[]
   purchaseReturns   PurchaseReturn[]
   claims            Claim[]
@@ -359,6 +361,10 @@ model CompanySetting {
   poApprovalRequired  Boolean @default(true)
   soApprovalRequired  Boolean @default(false)
 
+  inventoryAccountCode String?
+  stockGainAccountCode String?
+  stockLossAccountCode String?
+
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 }
 
@@ -428,6 +434,8 @@ model Warehouse {
   goodsReceipts    GoodsReceipt[]
   salesOrders      SalesOrder[]
   deliveryOrders   DeliveryOrder[]
+
+  returnReplacements ReturnReplacement[]
 
   @@unique([companyId, code])
   @@index([companyId])
@@ -559,6 +567,8 @@ model Product {
   bomsAsFinished    BillOfMaterials[]      @relation("BomFinished")
   bomComponents     BomItem[]
   productionOrders  ProductionOrder[]      @relation("ProductionFinished")
+
+  replacementItems ReturnReplacementItem[]
 
   @@unique([companyId, sku])
   @@index([companyId])
@@ -926,6 +936,8 @@ model PurchaseContract {
   endDate       DateTime?
   ceilingAmount Decimal?       @db.Decimal(18, 2)
   usedAmount    Decimal        @default(0) @db.Decimal(18, 2)
+  version       Int            @default(1)
+  isActive      Boolean        @default(true)
   notes         String?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
@@ -945,6 +957,9 @@ model PurchaseContractItem {
   productId  String
   quantity   Decimal? @db.Decimal(18, 4)
   unitPrice  Decimal  @db.Decimal(18, 4)
+  ceilingAmount Decimal @default(0) @db.Decimal(18, 2)
+  usedQuantity Decimal @default(0) @db.Decimal(18, 4)
+  usedAmount Decimal @default(0) @db.Decimal(18, 2)
 
   contract PurchaseContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
   product  Product          @relation(fields: [productId], references: [id])
@@ -959,6 +974,8 @@ model PurchaseOrder {
   branchId        String?
   warehouseId     String?
   contractId      String?
+  idempotencyKey  String?
+  requestHash     String?
   number          String
   status          DocumentStatus @default(DRAFT)
   orderDate       DateTime       @default(now())
@@ -988,6 +1005,7 @@ model PurchaseOrder {
   goodsReceipts GoodsReceipt[]
   supplierBills SupplierBill[]
 
+  @@unique([companyId, idempotencyKey])
   @@unique([companyId, number])
   @@index([companyId])
   @@index([supplierId])
@@ -1025,6 +1043,7 @@ model GoodsReceipt {
   postedAt             DateTime?
   createdById          String?
   idempotencyKey       String?
+  requestHash String?
   createdAt            DateTime       @default(now())
   updatedAt            DateTime       @updatedAt
 
@@ -1085,6 +1104,7 @@ model SupplierBill {
   allocations   SupplierPaymentAllocation[]
   matches       ThreeWayMatch[]
 
+  @@unique([companyId, supplierId, supplierInvoiceNo])
   @@unique([companyId, number])
   @@index([companyId])
   @@index([supplierId])
@@ -1118,6 +1138,8 @@ model SupplierPayment {
   bankAccountId String?
   amount        Decimal        @db.Decimal(18, 2)
   reference     String?
+  idempotencyKey String?
+  requestHash    String?
   notes         String?
   postedAt      DateTime?
   createdById   String?
@@ -1129,6 +1151,7 @@ model SupplierPayment {
   allocations SupplierPaymentAllocation[]
 
   @@unique([companyId, number])
+  @@unique([companyId, idempotencyKey])
   @@index([companyId])
 }
 
@@ -1266,6 +1289,7 @@ model DeliveryOrder {
   postedAt       DateTime?
   createdById    String?
   idempotencyKey String?
+  requestHash String?
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt
 
@@ -1301,6 +1325,9 @@ model SalesInvoice {
   customerId      String
   salesOrderId    String?
   deliveryOrderId String?
+  projectId       String?
+  project         Project? @relation(fields: [projectId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  projectBilling  ProjectBilling?
   number          String
   status          DocumentStatus @default(DRAFT)
   invoiceDate     DateTime       @default(now())
@@ -1317,6 +1344,8 @@ model SalesInvoice {
   notes           String?
   installmentOf   Int?
   installmentNo   Int?
+  idempotencyKey  String?
+  requestHash     String?
   issuedAt        DateTime?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
@@ -1329,6 +1358,8 @@ model SalesInvoice {
   allocations   CustomerPaymentAllocation[]
 
   @@unique([companyId, number])
+  @@unique([companyId, idempotencyKey])
+  @@index([projectId])
   @@index([companyId])
   @@index([customerId])
   @@index([dueDate])
@@ -1361,6 +1392,8 @@ model CustomerPayment {
   bankAccountId String?
   amount        Decimal        @db.Decimal(18, 2)
   reference     String?
+  idempotencyKey String?
+  requestHash    String?
   notes         String?
   postedAt      DateTime?
   createdById   String?
@@ -1372,6 +1405,7 @@ model CustomerPayment {
   allocations CustomerPaymentAllocation[]
 
   @@unique([companyId, number])
+  @@unique([companyId, idempotencyKey])
   @@index([companyId])
 }
 
@@ -1491,6 +1525,8 @@ model JournalLine {
   account    Account     @relation(fields: [accountId], references: [id])
   costCenter CostCenter? @relation(fields: [costCenterId], references: [id])
 
+  projectCostAllocation ProjectCostAllocation?
+
   @@index([journalId])
   @@index([accountId])
   @@index([costCenterId])
@@ -1523,6 +1559,8 @@ model PostingRuleVersion {
   createdAt     DateTime  @default(now())
 
   postingRule PostingRule @relation(fields: [postingRuleId], references: [id], onDelete: Cascade)
+
+  returnReplacements ReturnReplacement[]
 
   @@unique([postingRuleId, version])
 }
@@ -1666,6 +1704,16 @@ model TaxRegistration {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
+  effectiveFrom DateTime @default(now())
+  effectiveTo DateTime?
+  nik String?
+  taxAddress String?
+  taxContact String?
+  signingAuthority String?
+  authorizationMetadata Json?
+  taxCalendar String?
+  changedById String?
+
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([companyId])
@@ -1685,6 +1733,13 @@ model TaxCode {
   isActive      Boolean      @default(true)
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
+
+  legalReference String?
+  category String?
+  baseMultiplier Decimal @default(1) @db.Decimal(18,8)
+  inclusive Boolean @default(false)
+  recoverablePercent Decimal @default(100) @db.Decimal(8,4)
+  rounding String @default("HALF_UP")
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
@@ -1713,8 +1768,15 @@ model TaxDocument {
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
+  taxCodeId String?
+  glAccountCode String?
+  direction String?
+  ruleSnapshot Json?
+  createdById String?
+
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
+  @@unique([companyId, replacesId])
   @@unique([companyId, number, version])
   @@index([companyId])
   @@index([taxPeriod])
@@ -1996,6 +2058,8 @@ model MrpRun {
   createdById String?
   createdAt   DateTime @default(now())
 
+  parameters Json?
+
   company Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   lines   MrpSuggestion[]
 
@@ -2015,6 +2079,11 @@ model MrpSuggestion {
   dueDate       DateTime?
   sourceRef     String?
   isConverted   Boolean @default(false)
+
+  releaseDate DateTime?
+  decision String @default("PENDING")
+  reviewedById String?
+  reviewedAt DateTime?
 
   mrpRun MrpRun @relation(fields: [mrpRunId], references: [id], onDelete: Cascade)
 
@@ -2037,6 +2106,7 @@ model Employee {
   endDate      DateTime?
   baseSalary   Decimal   @default(0) @db.Decimal(18, 2)
   bankAccount  String?
+  payrollUserId String?  @unique
   isActive     Boolean   @default(true)
   notes        String?
   createdAt    DateTime  @default(now())
@@ -2046,7 +2116,13 @@ model Employee {
   attendance  AttendanceRecord[]
   leaveRequests LeaveRequest[]
   payrollLines PayrollLine[]
+  payrollProfiles EmployeePayrollProfile[]
   timesheets  Timesheet[]
+
+  hrPayrollSources HrPayrollSource[]
+  leaveLedger LeaveLedger[]
+
+  @@unique([companyId, id])
 
   @@unique([companyId, code])
   @@index([companyId])
@@ -2103,15 +2179,61 @@ model PayrollRun {
   totalGross  Decimal        @default(0) @db.Decimal(18, 2)
   totalDeduction Decimal     @default(0) @db.Decimal(18, 2)
   totalNet    Decimal        @default(0) @db.Decimal(18, 2)
-  postedAt    DateTime?
+  totalEmployerBpjs Decimal  @default(0) @db.Decimal(18, 2)
+  policyId    String?
   createdById String?
+  approvedById String?
+  approvedAt  DateTime?
+  postedAt    DateTime?
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 
   company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  policy  PayrollPolicy? @relation(fields: [policyId], references: [id])
   lines   PayrollLine[]
 
   @@unique([companyId, number])
+  @@index([companyId])
+  @@index([companyId, periodStart, periodEnd])
+}
+
+model PayrollPolicy {
+  id            String         @id @default(cuid())
+  companyId     String
+  effectiveFrom DateTime
+  status        DocumentStatus @default(APPROVED)
+  config        Json
+  sourceUrls    Json
+  notes         String?
+  createdById   String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  runs    PayrollRun[]
+
+  @@unique([companyId, effectiveFrom])
+  @@index([companyId])
+}
+
+model EmployeePayrollProfile {
+  id             String   @id @default(cuid())
+  companyId      String
+  employeeId     String
+  effectiveFrom  DateTime
+  employmentType String   @default("PERMANENT")
+  taxStatus      String
+  jkkRiskClass   String   @default("SANGAT_RENDAH")
+  bpjsPrograms   Json?
+  fixedAllowance Decimal @default(0) @db.Decimal(18, 2)
+  overtimeRate   Decimal @default(0) @db.Decimal(18, 2)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  company  Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, effectiveFrom])
   @@index([companyId])
 }
 
@@ -2125,6 +2247,9 @@ model PayrollLine {
   deductions   Decimal @default(0) @db.Decimal(18, 2)
   taxAmount    Decimal @default(0) @db.Decimal(18, 2)
   bpjsAmount   Decimal @default(0) @db.Decimal(18, 2)
+  employerBpjs Decimal @default(0) @db.Decimal(18, 2)
+  taxStatus    String?
+  detail       Json?
   grossPay     Decimal @db.Decimal(18, 2)
   netPay       Decimal @db.Decimal(18, 2)
 
@@ -2133,6 +2258,30 @@ model PayrollLine {
 
   @@index([payrollRunId])
   @@index([employeeId])
+}
+
+// Settlement of posted payroll liabilities (2101 gaji, 2105 BPJS, 2106 PPh 21) — disbursement record, not a bank module.
+model PayrollDisbursement {
+  id             String         @id @default(cuid())
+  companyId      String
+  payrollRunId  String
+  accountCode    String
+  amount         Decimal        @db.Decimal(18, 2)
+  paymentDate    DateTime
+  bankAccountCode String
+  status         DocumentStatus @default(DRAFT)
+  idempotencyKey String
+  createdById    String?
+  approvedById   String?
+  approvedAt     DateTime?
+  postedAt       DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@unique([companyId, idempotencyKey])
+  @@index([companyId])
+  @@index([companyId, accountCode, status])
+  @@unique([companyId, payrollRunId, accountCode])
 }
 
 // ─── Returns & Claims (Fase 12) ──────────────────────────
@@ -2144,6 +2293,22 @@ model SalesReturn {
   customerId      String
   salesInvoiceId  String?
   warehouseId     String?
+  idempotencyKey  String?
+  requestHash     String?
+  inspectionNotes String?
+  disposition     String?
+  inspectedAt     DateTime?
+  approvedAt      DateTime?
+  approvedById    String?
+  receivedAt      DateTime?
+  releasedAt      DateTime?
+  disposedAt      DateTime?
+  refundedAt      DateTime?
+  refundAmount    Decimal?       @db.Decimal(18, 2)
+  settlementStatus String @default("DRAFT")
+  settlementApprovedById String?
+  settlementApprovedAt DateTime?
+  replacementDeliveryId String?
   status          DocumentStatus @default(DRAFT)
   reason          String?
   subtotal        Decimal        @default(0) @db.Decimal(18, 2)
@@ -2155,23 +2320,31 @@ model SalesReturn {
   updatedAt       DateTime       @updatedAt
 
   company Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  replacement ReturnReplacement?
   items   SalesReturnItem[]
 
   @@unique([companyId, number])
+  @@unique([companyId, idempotencyKey])
   @@index([companyId])
 }
 
 model SalesReturnItem {
   id            String  @id @default(cuid())
   salesReturnId String
+  sourceItemId  String?
+  sourceMovementId String?
+  historicalUnitCost Decimal? @db.Decimal(18, 4)
+  taxAmount Decimal @default(0) @db.Decimal(18, 2)
   productId     String
   quantity      Decimal @db.Decimal(18, 4)
   unitPrice     Decimal @db.Decimal(18, 4)
   total         Decimal @db.Decimal(18, 2)
 
+  replacementItem ReturnReplacementItem?
   salesReturn SalesReturn @relation(fields: [salesReturnId], references: [id], onDelete: Cascade)
 
   @@index([salesReturnId])
+  @@index([sourceItemId])
 }
 
 model PurchaseReturn {
@@ -2181,6 +2354,13 @@ model PurchaseReturn {
   supplierId      String
   purchaseOrderId String?
   warehouseId     String?
+  idempotencyKey  String?
+  requestHash     String?
+  inspectionNotes String?
+  inspectedAt     DateTime?
+  approvedAt      DateTime?
+  approvedById    String?
+  releasedAt      DateTime?
   status          DocumentStatus @default(DRAFT)
   reason          String?
   subtotal        Decimal        @default(0) @db.Decimal(18, 2)
@@ -2194,12 +2374,18 @@ model PurchaseReturn {
   items   PurchaseReturnItem[]
 
   @@unique([companyId, number])
+  @@unique([companyId, idempotencyKey])
   @@index([companyId])
 }
 
 model PurchaseReturnItem {
   id               String  @id @default(cuid())
   purchaseReturnId String
+  sourceReceiptItemId String?
+  sourceMovementId String?
+  sourceBillItemId String?
+  historicalUnitCost Decimal? @db.Decimal(18, 4)
+  taxAmount Decimal @default(0) @db.Decimal(18, 2)
   productId        String
   quantity         Decimal @db.Decimal(18, 4)
   unitCost         Decimal @db.Decimal(18, 4)
@@ -2208,6 +2394,7 @@ model PurchaseReturnItem {
   purchaseReturn PurchaseReturn @relation(fields: [purchaseReturnId], references: [id], onDelete: Cascade)
 
   @@index([purchaseReturnId])
+  @@index([sourceReceiptItemId])
 }
 
 model Claim {
@@ -2216,7 +2403,13 @@ model Claim {
   number      String
   claimType   String
   partnerName String?
-  status      DocumentStatus @default(DRAFT)
+  ownerId     String?
+  dueAt       DateTime?
+  evidenceFileId String?
+  salesReturnId String?
+  approvedById String?
+  approvedAt DateTime?
+  status      String @default("DRAFT")
   amount      Decimal        @default(0) @db.Decimal(18, 2)
   reason      String?
   resolution  String?
@@ -2252,6 +2445,10 @@ model Project {
   tasks      ProjectTask[]
   timesheets Timesheet[]
   expenses   ProjectExpense[]
+  invoices   SalesInvoice[]
+  billings   ProjectBilling[]
+
+  costAllocations ProjectCostAllocation[]
 
   @@unique([companyId, code])
   @@index([companyId])
@@ -2263,6 +2460,7 @@ model ProjectTask {
   code        String
   name        String
   status      DocumentStatus @default(DRAFT)
+  billableAmount Decimal @default(0) @db.Decimal(18, 2)
   plannedHours Decimal       @default(0) @db.Decimal(18, 2)
   actualHours  Decimal       @default(0) @db.Decimal(18, 2)
   dueDate     DateTime?
@@ -2299,12 +2497,34 @@ model ProjectExpense {
   description String
   amount      Decimal        @db.Decimal(18, 2)
   expenseDate DateTime       @default(now())
-  status      DocumentStatus @default(POSTED)
+  status      DocumentStatus @default(DRAFT)
   createdAt   DateTime       @default(now())
+
+  debitAccountCode String?
+  creditAccountCode String?
+  approvedById String?
+  approvedAt DateTime?
+  journalId String? @unique
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId])
+}
+
+model ProjectBilling {
+  id String @id @default(cuid())
+  companyId String
+  projectId String
+  sourceType String
+  sourceId String
+  idempotencyKey String
+  requestHash String
+  invoiceId String @unique
+  invoice SalesInvoice @relation(fields: [invoiceId], references: [id])
+  createdAt DateTime @default(now())
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  @@unique([companyId, idempotencyKey])
+  @@unique([projectId, sourceType, sourceId])
 }
 
 // ─── Credit/Debit Notes ──────────────────────────────────
@@ -2330,14 +2550,16 @@ model CreditNote {
   items   CreditNoteItem[]
 
   @@unique([companyId, number])
+  @@unique([companyId, salesReturnId])
   @@index([companyId])
 }
 
 model CreditNoteItem {
-  id           String  @id @default(cuid())
-  creditNoteId String
-  productId    String?
-  description  String
+  id                String  @id @default(cuid())
+  creditNoteId      String
+  productId         String?
+  sourceReturnItemId String?
+  description       String
   quantity     Decimal @db.Decimal(18, 4)
   unitPrice    Decimal @db.Decimal(18, 4)
   total        Decimal @db.Decimal(18, 2)
@@ -2368,6 +2590,7 @@ model DebitNote {
   items   DebitNoteItem[]
 
   @@unique([companyId, number])
+  @@unique([companyId, purchaseReturnId])
   @@index([companyId])
 }
 
@@ -2375,6 +2598,7 @@ model DebitNoteItem {
   id          String  @id @default(cuid())
   debitNoteId String
   productId   String?
+  sourceReturnItemId String?
   description String
   quantity    Decimal @db.Decimal(18, 4)
   unitPrice   Decimal @db.Decimal(18, 4)
@@ -2655,3 +2879,133 @@ model BankFeed {
 
 
 
+
+model ProjectCostAllocation {
+  id String @id @default(cuid())
+  companyId String
+  projectId String
+  journalLineId String @unique
+  kind String
+  amount Decimal @db.Decimal(18, 2)
+  status DocumentStatus @default(POSTED)
+  createdById String
+  createdAt DateTime @default(now())
+  reversedById String?
+  reversedAt DateTime?
+  reversalReason String?
+  project Project @relation(fields: [projectId], references: [id])
+  journalLine JournalLine @relation(fields: [journalLineId], references: [id])
+  @@index([companyId, projectId])
+}
+
+model ReturnReplacement {
+  id String @id @default(cuid())
+  companyId String
+  salesReturnId String @unique
+  warehouseId String
+  number String
+  idempotencyKey String
+  requestHash String
+  status DocumentStatus @default(DRAFT)
+  postingRuleVersionId String
+  createdById String
+  postedAt DateTime?
+  createdAt DateTime @default(now())
+  items ReturnReplacementItem[]
+  salesReturn SalesReturn @relation(fields: [salesReturnId], references: [id])
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id])
+  postingRuleVersion PostingRuleVersion @relation(fields: [postingRuleVersionId], references: [id])
+  @@unique([companyId, number])
+  @@unique([companyId, idempotencyKey])
+}
+
+model ReturnReplacementItem {
+  id String @id @default(cuid())
+  replacementId String
+  sourceReturnItemId String @unique
+  productId String
+  quantity Decimal @db.Decimal(18, 4)
+  unitCost Decimal @db.Decimal(18, 4)
+  replacement ReturnReplacement @relation(fields: [replacementId], references: [id], onDelete: Restrict)
+  sourceReturnItem SalesReturnItem @relation(fields: [sourceReturnItemId], references: [id])
+  product Product @relation(fields: [productId], references: [id])
+  @@unique([replacementId, productId])
+}
+
+model HrPayrollSource {
+  id String @id @default(cuid())
+  companyId String
+  employeeId String
+  kind String
+  workDate DateTime
+  payload Json
+  status String @default("PENDING_APPROVAL")
+  createdById String
+  approvedById String?
+  approvedAt DateTime?
+  createdAt DateTime @default(now())
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict)
+  @@index([companyId, employeeId, workDate])
+}
+
+model LeaveLedger {
+  id String @id @default(cuid())
+  companyId String
+  employeeId String
+  leaveType String
+  effectiveDate DateTime
+  days Decimal @db.Decimal(8, 2)
+  sourceKey String
+  reason String
+  createdById String
+  createdAt DateTime @default(now())
+  employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict)
+  @@unique([companyId, sourceKey])
+  @@index([companyId, employeeId, leaveType, effectiveDate])
+}
+
+model TaxPeriod {
+ id String @id @default(cuid())
+ companyId String
+ period String
+ status String @default("OPEN")
+ revision Int @default(0)
+ snapshot Json?
+ history Json?
+ closedAt DateTime?
+ closedById String?
+ @@unique([companyId, period])
+ @@index([companyId])
+}
+model TaxExportBatch {
+ id String @id @default(cuid())
+ companyId String
+ period String
+ revision Int
+ format String
+ checksum String
+ payload String
+ status String @default("OFFLINE_READY")
+ submissionReference String?
+ responses Json?
+ createdById String
+ createdAt DateTime @default(now())
+ @@unique([companyId, period, revision, format])
+ @@index([companyId])
+}
+model TaxPayment {
+ id String @id @default(cuid())
+ companyId String
+ period String
+ amount Decimal @db.Decimal(18,2)
+ billingReference String
+ bankReference String
+ paymentDate DateTime
+ allocations Json
+ journalId String?
+ notes String?
+ createdById String
+ createdAt DateTime @default(now())
+ @@unique([companyId, bankReference])
+ @@index([companyId])
+}

@@ -57,6 +57,7 @@ export function isSmtpConfigured() {
   return Boolean(process.env.SMTP_HOST);
 }
 
+<<<<<<< HEAD
 /**
  * ponytail: SMTP stub blocked on nodemailer (lead owns deps). Swap sendViaSmtp
  * for real transport when installed. No SMTP_HOST → DELIVERY_FAILED, never SENT.
@@ -104,4 +105,11 @@ export async function flushEmailOutbox(companyId: string, limit = 20) {
 /** Single seam: swap body for nodemailer.sendMail once lead installs it. */
 export async function sendViaSmtp(_mail: { toEmail: string; subject: string; body: string }) {
   throw new Error("SMTP transport not implemented (nodemailer approval pending)");
+=======
+/** No documented provider configuration exists; retain queued mail until a real transport is configured. */
+export async function flushEmailOutbox(limit = 20) {
+  void limit; // Preserve existing callers while delivery is blocked.
+  // ponytail: Add provider delivery only with a documented contract and verified acceptance response.
+  return { processed: 0, blocked: true, reason: "EMAIL_TRANSPORT_NOT_CONFIGURED" };
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 }

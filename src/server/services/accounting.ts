@@ -14,6 +14,7 @@ type JournalLineInput = {
   tag?: string;
 };
 
+<<<<<<< HEAD
 type NormalizedLine = JournalLineInput & { accountCode: string; debit: Decimal; credit: Decimal };
 
 /**
@@ -88,6 +89,21 @@ function assertBalanced(lines: NormalizedLine[]) {
   if (!totalDebit.equals(totalCredit)) {
     throw validationError(`Jurnal tidak seimbang: debit ${totalDebit} != credit ${totalCredit}`);
   }
+=======
+function validateJournalLines(lines: JournalLineInput[]) {
+  if (lines.length < 2) throw validationError("Jurnal minimal 2 baris");
+  for (const line of lines) {
+    const debit = money(line.debit ?? 0);
+    const credit = money(line.credit ?? 0);
+    if (!line.accountCode?.trim() || !debit.isFinite() || !credit.isFinite() || debit.lt(0) || credit.lt(0) || debit.gt(0) === credit.gt(0) || debit.decimalPlaces() > 2 || credit.decimalPlaces() > 2) {
+      throw validationError("Baris jurnal harus memiliki satu debit/credit positif dengan maksimal 2 desimal");
+    }
+  }
+  if (!sumMoney(lines.map(l => l.debit ?? 0)).equals(sumMoney(lines.map(l => l.credit ?? 0)))) {
+    throw validationError("Jurnal tidak seimbang");
+  }
+  return lines;
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 }
 
 async function resolveCostCenters(
@@ -158,6 +174,7 @@ async function createJournalUnderLock(tx: Tx, input: JournalInput, fiscalYearClo
         },
       },
     });
+<<<<<<< HEAD
     if (existing) {
       if (fiscalYearCloseId) {
         // An open fiscal year must not already have a closing receipt. Never
@@ -167,17 +184,40 @@ async function createJournalUnderLock(tx: Tx, input: JournalInput, fiscalYearClo
       return existing;
     }
   }
+=======
+    if (existing) return existing;
+  }
+
+  const lines = validateJournalLines(input.lines);
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
   const lines = normalizeJournalLines(input.lines);
   assertBalanced(lines);
   const rate = normalizeExchangeRate(input.exchangeRate ?? 1);
   const status = input.status ?? "POSTED";
   const postingDate = input.postingDate ?? new Date();
+<<<<<<< HEAD
   if (!Number.isFinite(postingDate.getTime())) throw validationError("Tanggal jurnal tidak valid");
   // Drafts have no authoritative period until posting. Close checks their posting dates.
   const period = status === "POSTED"
     ? await findPostingPeriod(tx, input.companyId, postingDate, fiscalYearCloseId)
     : undefined;
+=======
+  if (!Number.isFinite(postingDate.getTime())) throw validationError("Tanggal tidak valid");
+  const period = await tx.fiscalPeriod.findFirst({
+    where: {
+      fiscalYear: { companyId: input.companyId },
+      startDate: { lte: postingDate },
+      endDate: { gte: postingDate },
+    },
+    include: { fiscalYear: true },
+  });
+  if (!period) throw validationError("Periode akuntansi tidak ditemukan");
+  if (period.fiscalYear.isClosed) throw conflict("tahun fiskal sudah ditutup");
+  if (status === "POSTED" && period.status !== "OPEN") {
+    throw conflict("Periode akuntansi sudah ditutup");
+  }
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
   const accountCodes = [...new Set(lines.map((l) => l.accountCode))];
   const accounts = await tx.account.findMany({
@@ -185,12 +225,18 @@ async function createJournalUnderLock(tx: Tx, input: JournalInput, fiscalYearClo
   });
   const accountByCode = new Map(accounts.map((a) => [a.code, a]));
   for (const code of accountCodes) {
+    if (accountByCode.get(code)?.isActive === false) throw validationError(`Akun ${code} tidak aktif`);
     if (!accountByCode.has(code)) {
       throw validationError(`Akun ${code} tidak ditemukan`);
     }
   }
 
   const ccMap = await resolveCostCenters(tx, input.companyId, lines);
+<<<<<<< HEAD
+=======
+  const rate = money(input.exchangeRate ?? 1);
+  if (!rate.isFinite() || rate.lte(0)) throw validationError("Kurs harus > 0");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
   const number = await nextDocumentNumber(tx, input.companyId, "JE");
 
@@ -264,7 +310,13 @@ export async function postFromRule(
   });
 
   if (!rule || rule.versions.length === 0) {
+<<<<<<< HEAD
     throw validationError(`Aturan posting ${input.sourceEvent} tidak ditemukan`);
+=======
+    throw conflict(
+      `Posting rule ${input.companyId}:${input.sourceEvent} tidak ditemukan / tidak aktif`,
+    );
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   }
 
   const config = rule.versions[0].config as {
@@ -384,7 +436,7 @@ export async function postFromRule(
     });
   }
 
-  const lines = config.lines.map((l) => {
+  const lines = config.lines.filter(l => !l.tax || tax.gt(0)).map((l) => {
     const amount = l.tax ? tax : base;
     return {
       accountCode: l.accountCode,
@@ -394,6 +446,7 @@ export async function postFromRule(
   });
 
   return postJournal(tx, {
+<<<<<<< HEAD
     companyId: input.companyId,
     sourceModule: "auto",
     sourceDocType: input.sourceDocType,
@@ -403,6 +456,17 @@ export async function postFromRule(
     idempotencyKey: input.idempotencyKey,
     postedById: input.postedById,
   });
+=======
+      companyId: input.companyId,
+      sourceModule: "auto",
+      sourceDocType: input.sourceDocType,
+      sourceDocId: input.sourceDocId,
+      description: input.description,
+      lines,
+      idempotencyKey: input.idempotencyKey,
+      postedById: input.postedById,
+    });
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 }
 
 export async function postManualJournal(input: {
@@ -451,11 +515,24 @@ export async function saveDraftJournal(input: {
 
   if (input.journalId) {
     return prisma.$transaction(async (tx) => {
+<<<<<<< HEAD
       await lockLedger(tx, input.companyId);
       const existing = await readDraft(tx, input.companyId, input.journalId!);
       const lines = normalizeJournalLines(input.lines);
       assertBalanced(lines);
       const rate = normalizeExchangeRate(input.exchangeRate ?? existing.exchangeRate);
+=======
+      const existing = await tx.journal.findFirst({
+        where: {
+          id: input.journalId,
+          companyId: input.companyId,
+          status: "DRAFT",
+        },
+      });
+      if (!existing) throw notFound("Draft jurnal tidak ditemukan");
+
+      const lines = validateJournalLines(input.lines);
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
       const accountCodes = [...new Set(lines.map((l) => l.accountCode))];
       const accounts = await tx.account.findMany({
@@ -463,13 +540,20 @@ export async function saveDraftJournal(input: {
       });
       const accountByCode = new Map(accounts.map((a) => [a.code, a]));
       for (const code of accountCodes) {
+        if (accountByCode.get(code)?.isActive === false) throw validationError(`Akun ${code} tidak aktif`);
         if (!accountByCode.has(code)) {
           throw validationError(`Akun ${code} tidak ditemukan`);
         }
       }
       const ccMap = await resolveCostCenters(tx, input.companyId, lines);
       const postingDate = input.postingDate ?? existing.postingDate;
+<<<<<<< HEAD
       if (!Number.isFinite(postingDate.getTime())) throw validationError("Tanggal jurnal tidak valid");
+=======
+      if (!Number.isFinite(postingDate.getTime())) throw validationError("Tanggal tidak valid");
+      const rate = money(input.exchangeRate ?? existing.exchangeRate);
+      if (!rate.isFinite() || rate.lte(0)) throw validationError("Kurs harus > 0");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
       await tx.journalLine.deleteMany({ where: { journalId: existing.id } });
       return tx.journal.update({
@@ -480,7 +564,11 @@ export async function saveDraftJournal(input: {
           documentDate: postingDate,
           fiscalPeriodId: null,
           currency: input.currency || existing.currency,
+<<<<<<< HEAD
           exchangeRate: rate,
+=======
+          exchangeRate: toPrismaMoney(rate),
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
           lines: {
             create: lines.map((l) => ({
               accountId: accountByCode.get(l.accountCode)!.id,
@@ -516,6 +604,7 @@ export async function postDraftJournal(input: {
 }) {
   const { prisma } = await import("@/lib/db");
   return prisma.$transaction(async (tx) => {
+<<<<<<< HEAD
     await lockLedger(tx, input.companyId);
     const draft = await readDraft(tx, input.companyId, input.journalId);
     assertBalanced(normalizeJournalLines(draft.lines.map(({ accountId, debit, credit }) => ({
@@ -523,6 +612,44 @@ export async function postDraftJournal(input: {
     }))));
     normalizeExchangeRate(draft.exchangeRate);
     const period = await findPostingPeriod(tx, input.companyId, draft.postingDate);
+=======
+    const draft = await tx.journal.findFirst({
+      where: {
+        id: input.journalId,
+        companyId: input.companyId,
+        status: "DRAFT",
+      },
+      include: { lines: true },
+    });
+    if (!draft) throw notFound("Draft jurnal tidak ditemukan");
+    validateJournalLines(
+      draft.lines.map((l) => ({
+        accountCode: l.accountId,
+        debit: l.debit,
+        credit: l.credit,
+      })),
+    );
+
+    const accountIds = [...new Set(draft.lines.map(l => l.accountId))];
+    const accounts = await tx.account.findMany({ where: { companyId: input.companyId, id: { in: accountIds }, isActive: true } });
+    if (accountIds.some(id => !accounts.some(a => a.id === id))) throw validationError("Akun jurnal tidak ditemukan / tidak aktif");
+    const rate = money(draft.exchangeRate);
+    if (!rate.isFinite() || rate.lte(0)) throw validationError("Kurs harus > 0");
+    if (!Number.isFinite(draft.postingDate.getTime())) throw validationError("Tanggal tidak valid");
+    const period = await tx.fiscalPeriod.findFirst({
+      where: {
+        fiscalYear: { companyId: input.companyId },
+        startDate: { lte: draft.postingDate },
+        endDate: { gte: draft.postingDate },
+      },
+      include: { fiscalYear: true },
+    });
+    if (!period) throw validationError("Periode akuntansi tidak ditemukan");
+    if (period.fiscalYear.isClosed) throw conflict("tahun fiskal sudah ditutup");
+    if (period.status !== "OPEN") {
+      throw conflict("Periode akuntansi sudah ditutup");
+    }
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
     return tx.journal.update({
       where: { id: draft.id, companyId: input.companyId, status: "DRAFT" },

@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { pageMeta, parsePageParams } from "@/lib/pagination";
@@ -9,7 +13,11 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("suppliers");
+=======
+    const ctx = await requirePermission("supplier:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const { searchParams } = new URL(req.url);
     const { page, limit, skip } = parsePageParams(searchParams);
     const where = { companyId: ctx.companyId };
@@ -51,6 +59,7 @@ export async function POST(req: Request) {
       email?: string;
       phone?: string;
     };
+    await assertRequestAccess(ctx, body);
     const supplier = await createSupplier({
       companyId: ctx.companyId,
       code: String(body.code ?? ""),

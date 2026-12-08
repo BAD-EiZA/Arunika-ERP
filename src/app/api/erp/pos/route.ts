@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -12,10 +16,14 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("pos");
+=======
+    const ctx = await requirePermission("invoice:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [sessions, products, warehouses] = await Promise.all([
       prisma.posSession.findMany({
-        where: { companyId: ctx.companyId },
+        where: { ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}), ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId },
         include: { orders: { include: { items: true }, take: 20 } },
         orderBy: { openedAt: "desc" },
         take: 10,
@@ -25,7 +33,7 @@ export async function GET() {
         take: 100,
       }),
       prisma.warehouse.findMany({
-        where: { companyId: ctx.companyId, isActive: true },
+        where: { ...(ctx.warehouseIds.length ? { id: { in: ctx.warehouseIds } } : {}), ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId, isActive: true },
       }),
     ]);
 
@@ -77,6 +85,7 @@ export async function POST(req: Request) {
 
     if (body.action === "close") {
       const ctx = await requirePermission("invoice:create");
+    await assertRequestAccess(ctx, body);
       const session = await closePosSession(
         ctx.companyId,
         String(body.sessionId ?? ""),
@@ -87,6 +96,7 @@ export async function POST(req: Request) {
 
     if (body.action === "order") {
       const ctx = await requirePermission("invoice:create");
+    await assertRequestAccess(ctx, body);
       const order = await createPosOrder({
         companyId: ctx.companyId,
         userId: ctx.user.id,
@@ -107,6 +117,7 @@ export async function POST(req: Request) {
     }
 
     const ctx = await requirePermission("invoice:create");
+    await assertRequestAccess(ctx, body);
     const session = await openPosSession({
       companyId: ctx.companyId,
       warehouseId: body.warehouseId,

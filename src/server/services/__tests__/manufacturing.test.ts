@@ -10,9 +10,16 @@ import {
 } from "@/server/services/manufacturing";
 
 const prismaMock = {
+<<<<<<< HEAD
   workCenter: { create: jest.fn(), findMany: jest.fn() },
   billOfMaterials: { create: jest.fn(), findMany: jest.fn() },
   routing: { findFirst: jest.fn(), create: jest.fn() },
+=======
+  product: { findMany: jest.fn(async () => [{ id: "fg" }, { id: "rm" }]) },
+  workCenter: { create: jest.fn() },
+  billOfMaterials: { create: jest.fn() },
+  productionCostEntry: { aggregate: jest.fn(async () => ({ _sum: { amount: "0" } })) },
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   productionOrder: {
     findFirst: jest.fn(),
     update: jest.fn(),
@@ -263,7 +270,7 @@ describe("manufacturing", () => {
 
     prismaMock.productionOrder.findFirst.mockResolvedValue({
       id: "o1",
-      status: "COMPLETED",
+      status: "COMPLETED", totalCost: "0", plannedQty: "10", completedQty: "10", materials: [],
     });
     prismaMock.productionOrder.update.mockResolvedValue({
       id: "o1",

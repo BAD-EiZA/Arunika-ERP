@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 const STORAGE_KEY = "arunika.crm.boardOrder.v1";
 
@@ -40,6 +40,7 @@ export function mergeStageOrder(
 }
 
 export function useCrmBoardOrder() {
+<<<<<<< HEAD
   // localStorage = external store: init lazy + dengarkan perubahan tab lain.
   const [order, setOrder] = useState<BoardOrder>(readStorage);
 
@@ -48,6 +49,10 @@ export function useCrmBoardOrder() {
     window.addEventListener("storage", onChange);
     return () => window.removeEventListener("storage", onChange);
   }, []);
+=======
+  const [order, setOrder] = useState<BoardOrder>(readStorage);
+  const ready = true;
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
   const persist = useCallback((next: BoardOrder) => {
     setOrder(next);

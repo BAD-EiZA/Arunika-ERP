@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -11,10 +15,14 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("purchase-requests");
+=======
+    const ctx = await requirePermission("purchase_request:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [requests, products, branches] = await Promise.all([
       prisma.purchaseRequest.findMany({
-        where: { companyId: ctx.companyId },
+        where: { ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId },
         include: { items: { include: { product: true } } },
         orderBy: { createdAt: "desc" },
       }),
@@ -22,7 +30,7 @@ export async function GET() {
         where: { companyId: ctx.companyId, isArchived: false },
       }),
       prisma.branch.findMany({
-        where: { companyId: ctx.companyId, isActive: true },
+        where: { ...(ctx.branchIds.length ? { id: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId, isActive: true },
       }),
     ]);
     return {
@@ -58,6 +66,7 @@ export async function POST(req: Request) {
     };
     if (body.action === "approve") {
       const ctx = await requirePermission("purchase_request:approve");
+    await assertRequestAccess(ctx, body);
       const pr = await approvePurchaseRequest(
         ctx.companyId,
         ctx.user.id,
@@ -66,6 +75,7 @@ export async function POST(req: Request) {
       return { purchaseRequest: { id: pr.id, status: pr.status } };
     }
     const ctx = await requirePermission("purchase_request:create");
+    await assertRequestAccess(ctx, body);
     const pr = await createPurchaseRequest({
       companyId: ctx.companyId,
       userId: ctx.user.id,

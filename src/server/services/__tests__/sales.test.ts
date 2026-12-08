@@ -12,12 +12,16 @@ import {
 
 const prismaMock = {
   $transaction: jest.fn(),
+<<<<<<< HEAD
   customer: {
     findFirst: jest.fn(),
   },
   salesInvoice: {
     aggregate: jest.fn(),
   },
+=======
+  customer: { findFirst: jest.fn(async () => ({ id: "cu", creditLimit: null })) },
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   salesOrder: {
     findFirst: jest.fn(),
   },
@@ -28,6 +32,8 @@ jest.mock("@/lib/db", () => ({
     return prismaMock;
   },
 }));
+
+jest.mock("@/server/services/approvals", () => ({ assertApprovalRole: jest.fn() }));
 
 jest.mock("@/lib/audit", () => ({
   writeAudit: jest.fn(async () => undefined),
@@ -66,6 +72,7 @@ describe("sales", () => {
     prismaMock.salesInvoice.aggregate.mockReset();
     prismaMock.salesOrder.findFirst.mockReset();
     jest.clearAllMocks();
+<<<<<<< HEAD
 
     prismaMock.customer.findFirst.mockImplementation(async () => ({
       id: "cu",
@@ -75,6 +82,10 @@ describe("sales", () => {
       id: "so",
       total: "100",
     }));
+=======
+    prismaMock.$transaction.mockReset();
+    prismaMock.salesOrder.findFirst.mockResolvedValue({ id: "so", total: "100" });
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     prismaMock.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => {
       const tx = {
         salesOrder: {
@@ -314,8 +325,8 @@ describe("sales", () => {
         deliveryOrder: { findUnique: jest.fn(async () => ({ id: "exist", salesOrderId: "so", warehouseId: "w", items: [{ productId: "p1", quantityDelivered: "1" }] })) },
       }),
     );
-    expect(
-      await postDeliveryOrder({
+    await expect(
+      postDeliveryOrder({
         companyId: "c",
         userId: "u",
         salesOrderId: "so",
@@ -323,7 +334,11 @@ describe("sales", () => {
         items: [{ productId: "p1", quantityDelivered: 1 }],
         idempotencyKey: "k",
       }),
+<<<<<<< HEAD
     ).toEqual({ id: "exist", salesOrderId: "so", warehouseId: "w", items: [{ productId: "p1", quantityDelivered: "1" }] });
+=======
+    ).rejects.toThrow("Idempotensi");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
@@ -654,7 +669,11 @@ describe("sales", () => {
   it("issueInvoiceFromDelivery", async () => {
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+<<<<<<< HEAD
         $queryRaw: jest.fn(),
+=======
+        $queryRaw: jest.fn(async () => []),
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         deliveryOrder: { findFirst: jest.fn(async () => null) },
       }),
     );
@@ -668,7 +687,11 @@ describe("sales", () => {
 
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+<<<<<<< HEAD
         $queryRaw: jest.fn(),
+=======
+        $queryRaw: jest.fn(async () => []),
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         deliveryOrder: {
           findFirst: jest.fn(async () => ({ id: "d", status: "DRAFT" })),
         },
@@ -684,7 +707,11 @@ describe("sales", () => {
 
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+<<<<<<< HEAD
         $queryRaw: jest.fn(),
+=======
+        $queryRaw: jest.fn(async () => []),
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         deliveryOrder: {
           findFirst: jest.fn(async () => ({
             id: "d",
@@ -701,6 +728,7 @@ describe("sales", () => {
                   unitPrice: "100",
                   description: "Prod",
                   quantityInvoiced: "0",
+                  quantityDelivered: "2",
                 },
               ],
               customer: { id: "cu" },
@@ -731,7 +759,11 @@ describe("sales", () => {
     // no tax, missing so item product, paymentTermDays 0
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+<<<<<<< HEAD
         $queryRaw: jest.fn(),
+=======
+        $queryRaw: jest.fn(async () => []),
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         deliveryOrder: {
           findFirst: jest.fn(async () => ({
             id: "d",
@@ -760,11 +792,11 @@ describe("sales", () => {
         salesOrderItem: { update: jest.fn(async () => ({})) },
       }),
     );
-    await issueInvoiceFromDelivery({
+    await expect(issueInvoiceFromDelivery({
       companyId: "c",
       userId: "u",
       deliveryOrderId: "d",
-    });
+    })).rejects.toThrow("Produk tidak ada di SO");
   });
 
   it("postCustomerPayment", async () => {
@@ -815,7 +847,14 @@ describe("sales", () => {
         },
         salesInvoice: {
           findFirst: jest.fn(async () => ({
+<<<<<<< HEAD
             id: "i", customerId: "cu", status: "ISSUED", balance: "50",
+=======
+            id: "i",
+            customerId: "cu",
+            status: "ISSUED",
+            balance: "50",
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
             amountPaid: "0",
             total: "50",
           })),
@@ -841,7 +880,14 @@ describe("sales", () => {
         },
         salesInvoice: {
           findFirst: jest.fn(async () => ({
+<<<<<<< HEAD
             id: "i", customerId: "cu", status: "ISSUED", balance: "100",
+=======
+            id: "i",
+            customerId: "cu",
+            status: "ISSUED",
+            balance: "100",
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
             amountPaid: "0",
             total: "100",
           })),
@@ -869,7 +915,14 @@ describe("sales", () => {
         },
         salesInvoice: {
           findFirst: jest.fn(async () => ({
+<<<<<<< HEAD
             id: "i", customerId: "cu", status: "ISSUED", balance: "100",
+=======
+            id: "i",
+            customerId: "cu",
+            status: "ISSUED",
+            balance: "100",
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
             amountPaid: "0",
             total: "100",
           })),

@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { hasPermission } from "@/lib/permissions";
@@ -14,9 +18,13 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("finance/recurring");
     const can = (permission: Parameters<typeof hasPermission>[1]) => hasPermission(ctx.permissions, permission);
     // Each template list and the customer picker (id/name/code only) needs its own grant.
+=======
+    const ctx = await requirePermission("journal:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [journals, invoices, customers] = await Promise.all([
       can("journal:view")
         ? prisma.recurringJournal.findMany({
@@ -95,6 +103,7 @@ export async function POST(req: Request) {
 
     if (body.action === "run") {
       const ctx = await requirePermission("journal:post");
+    await assertRequestAccess(ctx, body);
       const results = await runDueRecurring({
         companyId: ctx.companyId,
         userId: ctx.user.id,
@@ -104,6 +113,7 @@ export async function POST(req: Request) {
 
     if (body.action === "toggle") {
       const ctx = await requirePermission("journal:create");
+    await assertRequestAccess(ctx, body);
       const row = await setRecurringActive(
         ctx.companyId,
         body.kind === "invoice" ? "invoice" : "journal",
@@ -115,6 +125,7 @@ export async function POST(req: Request) {
 
     if (body.action === "create_invoice") {
       const ctx = await requirePermission("invoice:create");
+    await assertRequestAccess(ctx, body);
       const row = await createRecurringInvoice({
         companyId: ctx.companyId,
         customerId: String(body.customerId ?? ""),
@@ -137,6 +148,7 @@ export async function POST(req: Request) {
     }
 
     const ctx = await requirePermission("journal:create");
+    await assertRequestAccess(ctx, body);
     const row = await createRecurringJournal({
       companyId: ctx.companyId,
       name: String(body.name ?? ""),

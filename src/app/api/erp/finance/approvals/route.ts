@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import {
   deleteApprovalMatrix,
@@ -11,7 +15,11 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("finance/approvals");
+=======
+    const ctx = await requirePermission("account:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const rows = await listApprovalMatrix(ctx.companyId);
     return {
       matrix: rows.map((r) => ({
@@ -40,6 +48,7 @@ export async function POST(req: Request) {
       stepOrder?: number;
       isActive?: boolean;
     };
+    await assertRequestAccess(ctx, body);
 
     if (body.action === "delete") {
       const row = await deleteApprovalMatrix(

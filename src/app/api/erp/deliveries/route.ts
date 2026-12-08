@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requireIdempotencyKey, assertResourceAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { postDeliveryOrder } from "@/server/services/sales";
@@ -8,10 +12,14 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("deliveries");
+=======
+    const ctx = await requirePermission("delivery_order:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [deliveries, openSos, warehouses] = await Promise.all([
       prisma.deliveryOrder.findMany({
-        where: { companyId: ctx.companyId },
+        where: { ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}),  companyId: ctx.companyId },
         include: {
           customer: true,
           items: { include: { product: true } },
@@ -21,6 +29,8 @@ export async function GET() {
       }),
       prisma.salesOrder.findMany({
         where: {
+          ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}),
+          ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),
           companyId: ctx.companyId,
           status: { in: ["APPROVED", "CONFIRMED", "PARTIALLY_DELIVERED"] },
         },
@@ -31,7 +41,7 @@ export async function GET() {
         orderBy: { createdAt: "desc" },
       }),
       prisma.warehouse.findMany({
-        where: { companyId: ctx.companyId, isActive: true },
+        where: { ...(ctx.warehouseIds.length ? { id: { in: ctx.warehouseIds } } : {}), ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId, isActive: true },
       }),
     ]);
 
@@ -76,8 +86,13 @@ export async function POST(req: Request) {
       notes?: string;
       items?: Array<{ productId: string; quantityDelivered: string | number }>;
     };
+    await assertRequestAccess(ctx, body);
 
+    await assertResourceAccess(ctx, "warehouse", body.warehouseId);
+    await assertResourceAccess(ctx, "salesOrder", body.salesOrderId);
+    const idempotencyKey = requireIdempotencyKey(req);
     const delivery = await postDeliveryOrder({
+      idempotencyKey,
       companyId: ctx.companyId,
       userId: ctx.user.id,
       salesOrderId: String(body.salesOrderId ?? ""),

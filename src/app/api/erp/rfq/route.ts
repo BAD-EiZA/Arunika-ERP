@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -12,7 +16,11 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("rfq");
+=======
+    const ctx = await requirePermission("rfq:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [rfqs, suppliers, products, prs, warehouses, branches, quotations] =
       await Promise.all([
         prisma.requestForQuotation.findMany({
@@ -30,13 +38,13 @@ export async function GET() {
           where: { companyId: ctx.companyId, isArchived: false },
         }),
         prisma.purchaseRequest.findMany({
-          where: { companyId: ctx.companyId, status: "APPROVED" },
+          where: { ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId, status: "APPROVED" },
         }),
         prisma.warehouse.findMany({
-          where: { companyId: ctx.companyId, isActive: true },
+          where: { ...(ctx.warehouseIds.length ? { id: { in: ctx.warehouseIds } } : {}), ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId, isActive: true },
         }),
         prisma.branch.findMany({
-          where: { companyId: ctx.companyId, isActive: true },
+          where: { ...(ctx.branchIds.length ? { id: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId, isActive: true },
         }),
         prisma.vendorQuotation.findMany({
           where: { companyId: ctx.companyId },
@@ -109,6 +117,7 @@ export async function POST(req: Request) {
 
     if (body.action === "quotation") {
       const ctx = await requirePermission("rfq:create");
+    await assertRequestAccess(ctx, body);
       const q = await submitVendorQuotation({
         companyId: ctx.companyId,
         rfqId: String(body.rfqId ?? ""),
@@ -120,6 +129,7 @@ export async function POST(req: Request) {
 
     if (body.action === "award") {
       const ctx = await requirePermission("rfq:award");
+    await assertRequestAccess(ctx, body);
       const result = await awardRfq({
         companyId: ctx.companyId,
         userId: ctx.user.id,
@@ -140,6 +150,7 @@ export async function POST(req: Request) {
     }
 
     const ctx = await requirePermission("rfq:create");
+    await assertRequestAccess(ctx, body);
     const rfq = await createRfq({
       companyId: ctx.companyId,
       purchaseRequestId: body.purchaseRequestId || undefined,

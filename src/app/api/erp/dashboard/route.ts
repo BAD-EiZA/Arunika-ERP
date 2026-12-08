@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireTenant } from "@/lib/auth";
 import { hasPermission } from "@/lib/permissions";
+=======
+import { requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 
@@ -21,8 +25,12 @@ function lastNMonths(n: number) {
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireTenant();
     const can = (permission: Parameters<typeof hasPermission>[1]) => hasPermission(ctx.permissions, permission);
+=======
+    const ctx = await requirePermission("report:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const companyId = ctx.companyId;
     const months = lastNMonths(6);
     const from = new Date(`${months[0]}-01T00:00:00.000Z`);

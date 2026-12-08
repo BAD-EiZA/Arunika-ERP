@@ -1,16 +1,25 @@
+<<<<<<< HEAD
 import { z } from "zod";
 import { validationError } from "@/lib/errors";
 import { hasPermission } from "@/lib/permissions";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
+import { hasPermission } from "@/lib/permissions";
 import {
   approveLeaveRequest,
   createEmployee,
   createLeaveRequest,
+<<<<<<< HEAD
   deactivateEmployee,
   recordAttendance,
   updateEmployee,
+=======
+  recordAttendance, createHrPayrollSource, approveHrPayrollSource, getLeaveBalance, accrueLeave, endEmployment,
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 } from "@/server/services/hr";
 
 const updateEmployeeSchema = z.object({
@@ -52,14 +61,22 @@ export async function GET() {
         take: 30,
       }),
     ]);
+    const canManageSources = hasPermission(ctx.permissions, "payroll:prepare") && hasPermission(ctx.permissions, "employee_sensitive:view");
     return {
+      ...(canManageSources ? { sources: await prisma.hrPayrollSource.findMany({where:{companyId:ctx.companyId},orderBy:{createdAt:"desc"},take:50}) } : {}),
       employees: employees.map((e) => ({
         id: e.id,
         code: e.code,
         name: e.name,
         email: e.email,
         position: e.position,
+<<<<<<< HEAD
         baseSalary: canReadSalary ? e.baseSalary.toString() : null,
+=======
+        ...(hasPermission(ctx.permissions, "employee_sensitive:view")
+          ? { baseSalary: e.baseSalary.toString() }
+          : {}),
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         isActive: e.isActive,
       })),
       attendance: attendance.map((a) => ({
@@ -84,7 +101,12 @@ export async function GET() {
 export async function POST(req: Request) {
   return withApiHandler(async () => {
     const body = (await req.json()) as {
+<<<<<<< HEAD
       action?: "employee" | "update_employee" | "deactivate_employee" | "attendance" | "leave" | "approve_leave";
+=======
+      action?: "employee" | "attendance" | "leave" | "approve_leave" | "source" | "approve_source" | "leave_balance" | "accrue_leave" | "end_employment";
+      kind?: string; payload?: unknown; asOf?: string; joinDate?: string;
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       id?: string;
       code?: string;
       name?: string;
@@ -105,8 +127,21 @@ export async function POST(req: Request) {
       reason?: string;
     };
 
+    if (body.action === "end_employment") {
+      const ctx=await requirePermission(["employee:manage","employee_sensitive:view"]); await assertRequestAccess(ctx,body);
+      return {employee:await endEmployment({companyId:ctx.companyId,employeeId:String(body.employeeId??""),endDate:new Date(body.endDate??""),reason:String(body.reason??"")})};
+    }
+    if (body.action === "source" || body.action === "approve_source" || body.action === "leave_balance" || body.action === "accrue_leave") {
+      const ctx=await requirePermission([body.action === "approve_source" ? "payroll:approve" : "payroll:prepare", "employee_sensitive:view"]);
+      await assertRequestAccess(ctx,body);
+      if (body.action === "accrue_leave") return {entry:await accrueLeave({companyId:ctx.companyId,userId:ctx.user.id,employeeId:String(body.employeeId??""),leaveType:String(body.leaveType??"ANNUAL"),month:new Date(body.workDate??"")})};
+      if (body.action === "approve_source") return {source:await approveHrPayrollSource({companyId:ctx.companyId,userId:ctx.user.id,id:String(body.id??"")})};
+      if (body.action === "leave_balance") return {balance:await getLeaveBalance({companyId:ctx.companyId,employeeId:String(body.employeeId??""),leaveType:String(body.leaveType??"ANNUAL"),asOf:new Date(body.asOf??"")})};
+      return {source:await createHrPayrollSource({companyId:ctx.companyId,userId:ctx.user.id,employeeId:String(body.employeeId??""),kind:String(body.kind??""),workDate:new Date(body.workDate??""),payload:body.payload})};
+    }
     if (body.action === "attendance") {
       const ctx = await requirePermission("attendance:manage");
+<<<<<<< HEAD
       const attendanceSchema = z.object({
         checkIn: z.string().optional(),
         checkOut: z.string().optional(),
@@ -114,6 +149,9 @@ export async function POST(req: Request) {
       }).strict();
       const parsed = attendanceSchema.safeParse(Object.fromEntries(Object.entries(body).filter(([key]) => !["action", "employeeId", "workDate", "status"].includes(key))));
       if (!parsed.success) throw validationError("Data absensi tidak valid");
+=======
+    await assertRequestAccess(ctx, body);
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       const rec = await recordAttendance({
         companyId: ctx.companyId,
         employeeId: String(body.employeeId ?? ""),
@@ -128,6 +166,7 @@ export async function POST(req: Request) {
 
     if (body.action === "leave") {
       const ctx = await requirePermission("leave:view");
+    await assertRequestAccess(ctx, body);
       const leave = await createLeaveRequest({
         companyId: ctx.companyId,
         employeeId: String(body.employeeId ?? ""),
@@ -142,7 +181,8 @@ export async function POST(req: Request) {
 
     if (body.action === "approve_leave") {
       const ctx = await requirePermission("leave:approve");
-      const leave = await approveLeaveRequest(ctx.companyId, String(body.id ?? ""));
+    await assertRequestAccess(ctx, body);
+      const leave = await approveLeaveRequest(ctx.companyId, String(body.id ?? ""), ctx.user.id);
       return { leave: { id: leave.id, status: leave.status } };
     }
 
@@ -178,6 +218,7 @@ export async function POST(req: Request) {
     }
 
     const ctx = await requirePermission("employee:manage");
+    await assertRequestAccess(ctx, body);
     const emp = await createEmployee({
       companyId: ctx.companyId,
       code: String(body.code ?? ""),
@@ -185,7 +226,7 @@ export async function POST(req: Request) {
       email: body.email,
       phone: body.phone,
       position: body.position,
-      baseSalary: body.baseSalary,
+      baseSalary: body.baseSalary, joinDate: body.joinDate ? new Date(body.joinDate) : undefined,
     });
     return { employee: { id: emp.id, code: emp.code } };
   });

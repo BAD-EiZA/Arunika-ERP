@@ -1,5 +1,6 @@
 import type { Prisma, StockMovementType } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
+<<<<<<< HEAD
 import { conflict, validationError } from "@/lib/errors";
 import { money, qty, toPrismaDecimal } from "@/lib/money";
 
@@ -8,6 +9,28 @@ type Tx = Prisma.TransactionClient;
 // The product exists even before the first balance. Lock before any balance read.
 export async function lockStock(tx: Tx, companyId: string, productId: string) {
   await tx.$queryRaw`SELECT id FROM "Product" WHERE id = ${productId} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
+=======
+import { conflict, forbidden, validationError } from "@/lib/errors";
+import { money, qty, toPrismaDecimal, toPrismaMoney } from "@/lib/money";
+
+type Tx = Prisma.TransactionClient;
+
+export type WarehouseAccess = { branchIds: string[]; warehouseIds: string[] };
+
+export async function assertWarehouseOwnership(
+  tx: Pick<Tx, "warehouse">,
+  input: { companyId: string; warehouseId: string; access?: WarehouseAccess },
+) {
+  const warehouse = await tx.warehouse.findFirst({
+    where: { id: input.warehouseId, companyId: input.companyId },
+  });
+  if (!warehouse) throw validationError("Gudang tidak ditemukan");
+  if (input.access && (
+    (input.access.branchIds.length > 0 && !input.access.branchIds.includes(warehouse.branchId)) ||
+    (input.access.warehouseIds.length > 0 && !input.access.warehouseIds.includes(warehouse.id))
+  )) throw forbidden("Gudang di luar akses Anda");
+  return warehouse;
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 }
 
 type PostMovementInput = {
@@ -24,11 +47,17 @@ type PostMovementInput = {
   createdById?: string;
   idempotencyKey?: string;
   allowNegative?: boolean;
+  access?: WarehouseAccess;
 };
 
 export async function postStockMovement(tx: Tx, input: PostMovementInput) {
+<<<<<<< HEAD
   await lockStock(tx, input.companyId, input.productId);
+=======
+  await assertWarehouseOwnership(tx, input);
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   if (input.idempotencyKey) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`movement:${input.companyId}:${input.idempotencyKey}`}, 0))`;
     const existing = await tx.stockMovement.findUnique({
       where: {
         companyId_idempotencyKey: {
@@ -53,10 +82,15 @@ export async function postStockMovement(tx: Tx, input: PostMovementInput) {
     throw validationError("Hanya produk stok yang menghasilkan mutasi");
   }
 
+<<<<<<< HEAD
   const warehouse = await tx.warehouse.findFirst({
     where: { id: input.warehouseId, companyId: input.companyId, isActive: true },
   });
   if (!warehouse) throw validationError("Gudang tidak ditemukan atau tidak aktif");
+=======
+  // Lock the pair even when its balance row does not exist yet.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${input.warehouseId}:${input.productId}`}, 0))`;
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
   const isInbound = [
     "PURCHASE_RECEIPT",
@@ -100,8 +134,13 @@ export async function postStockMovement(tx: Tx, input: PostMovementInput) {
   const onHand = qty(balance.quantityOnHand);
   const nextOnHand = onHand.plus(signedQty);
 
+<<<<<<< HEAD
   const reserved = qty(balance.quantityReserved);
   if (!isInbound && (nextOnHand.lt(reserved) && (reserved.gt(0) || !input.allowNegative))) {
+=======
+  // Reserved deliveries must release their reservation in this transaction first.
+  if (!isInbound && nextOnHand.lt(qty(balance.quantityReserved)) && !input.allowNegative) {
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     throw conflict(
       `Stok tidak mencukupi untuk produk ${product.sku} di gudang ini`,
     );
@@ -159,14 +198,32 @@ export async function adjustReservation(
     warehouseId: string;
     productId: string;
     delta: string | number;
+    access?: WarehouseAccess;
   },
 ) {
+<<<<<<< HEAD
   const delta = qty(input.delta).toDecimalPlaces(4);
   if (!delta.isFinite()) throw validationError("Reservasi tidak valid");
   if (delta.isZero()) return;
   await lockStock(tx, input.companyId, input.productId);
   const balance = await tx.stockBalance.findUnique({
     where: { warehouseId_productId: { warehouseId: input.warehouseId, productId: input.productId } },
+=======
+  await assertWarehouseOwnership(tx, input);
+  const product = await tx.product.findFirst({
+    where: { id: input.productId, companyId: input.companyId, type: "STOCK" },
+  });
+  if (!product) throw validationError("Produk tidak ditemukan");
+  const delta = qty(input.delta);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${input.warehouseId}:${input.productId}`}, 0))`;
+  let balance = await tx.stockBalance.findUnique({
+    where: {
+      warehouseId_productId: {
+        warehouseId: input.warehouseId,
+        productId: input.productId,
+      },
+    },
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   });
   if (!balance || balance.companyId !== input.companyId) {
     throw conflict(delta.gt(0) ? "Stok tersedia tidak mencukupi" : "Reservasi tidak valid");
@@ -177,7 +234,13 @@ export async function adjustReservation(
   }
   const next = qty(balance.quantityReserved).plus(delta);
   if (next.lt(0)) throw conflict("Reservasi tidak valid");
+<<<<<<< HEAD
   if (delta.gt(0) && next.gt(qty(balance.quantityOnHand))) throw conflict("Stok tersedia tidak mencukupi");
+=======
+  if (delta.gt(0) && qty(balance.quantityOnHand).minus(next).lt(0)) {
+    throw conflict("Stok tidak mencukupi untuk reservasi");
+  }
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   await tx.stockBalance.update({
     where: { id: balance.id },
     data: { quantityReserved: toPrismaDecimal(next) },

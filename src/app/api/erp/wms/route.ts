@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { hasPermission } from "@/lib/permissions";
@@ -13,6 +17,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("wms");
     const can = (permission: Parameters<typeof hasPermission>[1]) => hasPermission(ctx.permissions, permission);
     // Bin balances embed a bin label (code only); products/warehouses are picker-only.
@@ -41,6 +46,26 @@ export async function GET() {
             take: 100,
           })
         : [],
+=======
+    const ctx = await requirePermission("stock:view");
+    const [bins, balances, warehouses, products] = await Promise.all([
+      prisma.warehouseBin.findMany({
+        where: { ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}),  companyId: ctx.companyId },
+        orderBy: { code: "asc" },
+      }),
+      prisma.stockBinBalance.findMany({
+        where: { ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}),  companyId: ctx.companyId },
+        include: { bin: true },
+        take: 100,
+      }),
+      prisma.warehouse.findMany({
+        where: { ...(ctx.warehouseIds.length ? { id: { in: ctx.warehouseIds } } : {}), ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId, isActive: true },
+      }),
+      prisma.product.findMany({
+        where: { companyId: ctx.companyId, isArchived: false, type: "STOCK" },
+        take: 100,
+      }),
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     ]);
 
     const productMap = new Map(products.map((p) => [p.id, p]));
@@ -88,6 +113,7 @@ export async function POST(req: Request) {
 
     if (body.action === "putaway") {
       const ctx = await requirePermission("stock:transfer");
+    await assertRequestAccess(ctx, body);
       const bal = await putawayToBin({
         companyId: ctx.companyId,
         warehouseId: String(body.warehouseId ?? ""),
@@ -100,6 +126,7 @@ export async function POST(req: Request) {
 
     if (body.action === "pick") {
       const ctx = await requirePermission("stock:transfer");
+    await assertRequestAccess(ctx, body);
       const bal = await pickFromBin({
         companyId: ctx.companyId,
         binId: String(body.binId ?? ""),
@@ -110,6 +137,7 @@ export async function POST(req: Request) {
     }
 
     const ctx = await requirePermission("warehouse:create");
+    await assertRequestAccess(ctx, body);
     const bin = await createWarehouseBin({
       companyId: ctx.companyId,
       warehouseId: String(body.warehouseId ?? ""),

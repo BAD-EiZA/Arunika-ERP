@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, assertResourceAccess, requireIdempotencyKey, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { postStockMovement } from "@/server/services/inventory";
@@ -8,10 +12,14 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("stock");
+=======
+    const ctx = await requirePermission("stock:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [balances, products, warehouses, movements] = await Promise.all([
       prisma.stockBalance.findMany({
-        where: { companyId: ctx.companyId },
+        where: { companyId: ctx.companyId, ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}) },
         include: { product: true, warehouse: true },
         orderBy: { updatedAt: "desc" },
       }),
@@ -19,10 +27,10 @@ export async function GET() {
         where: { companyId: ctx.companyId, type: "STOCK", isArchived: false },
       }),
       prisma.warehouse.findMany({
-        where: { companyId: ctx.companyId, isActive: true },
+        where: { companyId: ctx.companyId, isActive: true, ...(ctx.warehouseIds.length ? { id: { in: ctx.warehouseIds } } : {}) },
       }),
       prisma.stockMovement.findMany({
-        where: { companyId: ctx.companyId },
+        where: { companyId: ctx.companyId, ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}) },
         include: { product: true, warehouse: true },
         orderBy: { postedAt: "desc" },
         take: 20,
@@ -70,7 +78,11 @@ export async function POST(req: Request) {
       quantity?: string | number;
       unitCost?: string | number;
     };
+    await assertRequestAccess(ctx, body);
 
+    await assertResourceAccess(ctx, "warehouse", body.warehouseId);
+    await assertResourceAccess(ctx, "product", body.productId);
+    const key = requireIdempotencyKey(req);
     const movement = await prisma.$transaction((tx) =>
       postStockMovement(tx, {
         companyId: ctx.companyId,
@@ -81,7 +93,7 @@ export async function POST(req: Request) {
         unitCost: body.unitCost ?? 0,
         referenceType: "OpeningBalance",
         createdById: ctx.user.id,
-        idempotencyKey: `open:${body.productId}:${Date.now()}`,
+        idempotencyKey: `${ctx.companyId}:stock:${key}`,
       }),
     );
 

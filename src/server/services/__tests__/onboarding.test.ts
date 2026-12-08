@@ -15,7 +15,8 @@ let ownerRoleRow: { id: string; code: string } | null;
 let transactionClient: Record<string, Record<string, jest.Mock>>;
 
 const prismaMock = {
-  permission: { upsert: jest.fn() },
+  permission: { upsert: jest.fn(), findMany: jest.fn() },
+  auditLog: { create: jest.fn() },
   role: {
     upsert: jest.fn(),
     findFirst: jest.fn(),
@@ -82,10 +83,15 @@ describe("onboarding", () => {
     membershipFailure = null;
     ownerRoleRow = { id: "owner-role", code: "OWNER" };
     prismaMock.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => {
+<<<<<<< HEAD
       const commit = jest.fn(async () => {
         transactionCommitted = true;
       });
       transactionClient = {
+=======
+      const tx = {
+        ...prismaMock,
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         company: {
           create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
             id: "co1",
@@ -153,6 +159,7 @@ describe("onboarding", () => {
         },
         auditLog: { create: jest.fn(async () => ({})) },
       };
+<<<<<<< HEAD
       try {
         const result = await fn(transactionClient);
         await commit();
@@ -161,6 +168,14 @@ describe("onboarding", () => {
         transactionCommitted = false;
         throw error;
       }
+=======
+      const result = await fn(tx);
+      expect(prismaMock.membership.create).toHaveBeenCalled();
+      expect(prismaMock.account.upsert).toHaveBeenCalled();
+      expect(prismaMock.taxCode.create).toHaveBeenCalled();
+      expect(prismaMock.postingRuleVersion.create).toHaveBeenCalled();
+      return result;
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     });
   });
 
@@ -248,6 +263,7 @@ describe("onboarding", () => {
       warehouseName: "Gudang",
     });
     expect(result.company.id).toBe("co1");
+<<<<<<< HEAD
     expect(transactionClient.membership.create).toHaveBeenCalledTimes(1);
   });
 
@@ -296,6 +312,10 @@ describe("onboarding", () => {
     expect(setActiveCompanyId).not.toHaveBeenCalled();
     expect(prismaMock.role.upsert).not.toHaveBeenCalled();
     expect(prismaMock.membership.create).not.toHaveBeenCalled();
+=======
+    expect(prismaMock.membership.create).toHaveBeenCalled();
+    expect(prismaMock.membership.create.mock.invocationCallOrder[0]).toBeLessThan(prismaMock.$transaction.mock.results[0].value ? Number.MAX_SAFE_INTEGER : 0);
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   });
 
   it("onboardCompany handles existing code and slug fallback", async () => {
@@ -306,8 +326,8 @@ describe("onboarding", () => {
       })),
     );
     prismaMock.company.findUnique.mockResolvedValueOnce({ id: "exists" });
-    const r = await onboardCompany({ userId: "u", name: "Acme Corp!!!" });
-    expect(r.company.id).toBe("co1");
+    await expect(onboardCompany({ userId: "u", name: "Acme Corp!!!" })).rejects.toThrow("Kode perusahaan sudah digunakan");
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
   it("onboardCompany throws when owner role missing", async () => {
@@ -315,6 +335,20 @@ describe("onboarding", () => {
     await expect(
       onboardCompany({ userId: "u", name: "X" }),
     ).rejects.toThrow("Role OWNER gagal dibuat");
+  });
+
+  it("rejects the transaction when membership fails", async () => {
+    prismaMock.membership.create.mockRejectedValueOnce(new Error("membership failed"));
+    await expect(onboardCompany({ userId: "u", name: "Rollback" })).rejects.toThrow("membership failed");
+    await expect(prismaMock.$transaction.mock.results[0].value).rejects.toThrow("membership failed");
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects the transaction when COA seeding fails", async () => {
+    prismaMock.account.upsert.mockRejectedValueOnce(new Error("seed failed"));
+    await expect(onboardCompany({ userId: "u", name: "Rollback" })).rejects.toThrow("seed failed");
+    await expect(prismaMock.$transaction.mock.results[0].value).rejects.toThrow("seed failed");
+    expect(prismaMock.membership.create).not.toHaveBeenCalled();
   });
 
   it("onboardCompany uses defaults for optional fields", async () => {

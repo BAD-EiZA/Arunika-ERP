@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -12,7 +16,11 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("finance/budget");
+=======
+    const ctx = await requirePermission("budget:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const url = new URL(req.url);
     const vs = url.searchParams.get("vsActual");
     if (vs) {
@@ -58,6 +66,7 @@ export async function POST(req: Request) {
         amount: string | number;
       }>;
     };
+    await assertRequestAccess(ctx, body);
 
     if (body.action === "approve") {
       const budget = await approveBudget(ctx.companyId, String(body.id ?? ""));

@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -12,7 +16,11 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("finance/assets");
+=======
+    const ctx = await requirePermission("fixed_asset:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const assets = await prisma.fixedAsset.findMany({
       where: { companyId: ctx.companyId },
       orderBy: { createdAt: "desc" },
@@ -50,6 +58,7 @@ export async function POST(req: Request) {
       disposeAmount?: string | number;
     };
     const ctx = await requirePermission("fixed_asset:manage");
+    await assertRequestAccess(ctx, body);
     if (body.action === "depreciate") {
       const asset = await runStraightLineDepreciation(
         ctx.companyId,

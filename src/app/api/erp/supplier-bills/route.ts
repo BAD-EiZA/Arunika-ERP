@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
 import { requirePermission } from "@/lib/auth";
+=======
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { validationError } from "@/lib/errors";
@@ -9,7 +13,11 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
+<<<<<<< HEAD
     const ctx = await requireView("supplier-bills");
+=======
+    const ctx = await requirePermission("supplier_bill:view");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [bills, suppliers, products, pos] = await Promise.all([
       prisma.supplierBill.findMany({
         where: { companyId: ctx.companyId },
@@ -23,7 +31,7 @@ export async function GET() {
         where: { companyId: ctx.companyId, isArchived: false },
       }),
       prisma.purchaseOrder.findMany({
-        where: { companyId: ctx.companyId },
+        where: { ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}), ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId },
         orderBy: { createdAt: "desc" },
         take: 50,
       }),
@@ -66,8 +74,12 @@ export async function POST(req: Request) {
         taxAmount?: string | number;
       }>;
     };
+<<<<<<< HEAD
     const purchaseOrderId = typeof body?.purchaseOrderId === "string" ? body.purchaseOrderId.trim() : "";
     if (!purchaseOrderId) throw validationError("Tagihan tanpa PO belum didukung");
+=======
+    await assertRequestAccess(ctx, body);
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const bill = await createSupplierBill({
       companyId: ctx.companyId,
       userId: ctx.user.id,

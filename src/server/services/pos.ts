@@ -115,6 +115,7 @@ export async function createPosOrder(input: {
   }
 
   return prisma.$transaction(async (tx) => {
+<<<<<<< HEAD
     // Serialize by request, not session. ReadCommitted lets a waiter see the winner's commit.
     await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${orderId}, 0))`;
     const previous = await tx.posOrder.findFirst({
@@ -139,6 +140,10 @@ export async function createPosOrder(input: {
       id: input.warehouseId, companyId: input.companyId, branchId: session.branchId, isActive: true,
     } })) throw validationError("Gudang tidak sesuai cabang sesi POS");
 
+=======
+    const company = await tx.company.findUnique({ where: { id: input.companyId } });
+    if (!company) throw notFound("Perusahaan tidak ditemukan");
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const number = await nextDocumentNumber(tx, input.companyId, "POS");
     const totalValue = toPrismaMoney(total);
     const order = await tx.posOrder.create({
@@ -148,6 +153,7 @@ export async function createPosOrder(input: {
       include: { items: true },
     });
 
+<<<<<<< HEAD
     let cogs = money(0);
     for (const item of [...order.items].sort((a, b) => a.productId.localeCompare(b.productId))) {
       const movement = await postStockMovement(tx, {
@@ -155,6 +161,23 @@ export async function createPosOrder(input: {
         type: "SALES_DELIVERY", quantity: item.quantity.toString(), referenceType: "PosOrder",
         referenceId: order.id, referenceNumber: order.number, createdById: input.userId,
         idempotencyKey: `pos:${order.id}:${item.id}`,
+=======
+    const key = newIdempotencyKey("pos");
+    for (const item of order.items) {
+      await postStockMovement(tx, {
+        companyId: input.companyId,
+        warehouseId: input.warehouseId,
+        productId: item.productId,
+        type: "SALES_DELIVERY",
+        quantity: item.quantity.toString(),
+        unitCost: item.unitPrice.toString(),
+        referenceType: "PosOrder",
+        referenceId: order.id,
+        referenceNumber: order.number,
+        createdById: input.userId,
+        idempotencyKey: `${key}:${item.productId}`,
+        allowNegative: company.allowNegativeStock,
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       });
       cogs = cogs.plus(movement.totalCost.toString());
     }

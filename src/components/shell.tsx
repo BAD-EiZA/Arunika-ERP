@@ -64,8 +64,14 @@ import {
 import { cn } from "@/lib/cn";
 import { actionSwitchCompany } from "@/app/actions";
 import { filterNavByPermissions } from "@/lib/nav-access";
+<<<<<<< HEAD
 import { NotificationBell } from "@/components/notification-bell";
 import { Shortcut } from "@/components/ui-advanced";
+=======
+import { Omnibox } from "@/components/omnibox";
+import { TenantQueryProvider } from "@/components/providers/query-provider";
+import { useQueryClient } from "@tanstack/react-query";
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
 type NavItem = {
   href: string;
@@ -796,11 +802,19 @@ function UserMenu({
   );
 }
 
+<<<<<<< HEAD
 /* ------------------------------------------------------------------ */
 /* App shell                                                           */
 /* ------------------------------------------------------------------ */
 
 export function AppShell({
+=======
+export function AppShell(props: React.ComponentProps<typeof TenantShell>) {
+  return <TenantQueryProvider key={props.activeCompanyId} companyId={props.activeCompanyId}><TenantShell {...props} /></TenantQueryProvider>;
+}
+
+function TenantShell({
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   children,
   companyName,
   userName,
@@ -817,6 +831,7 @@ export function AppShell({
   permissions?: PermissionGrant;
   roleCode?: string;
 }) {
+  const queryClient = useQueryClient();
   const pathname = usePathname();
   const isMac = useIsMac();
   const collapsed = useStoredValue(COLLAPSE_KEY) === "1";
@@ -950,6 +965,7 @@ export function AppShell({
               </Drawer.Backdrop>
             </Drawer>
 
+<<<<<<< HEAD
             <button
               type="button"
               onClick={toggleCollapsed}
@@ -1010,6 +1026,83 @@ export function AppShell({
               <div className="mx-1 hidden h-6 w-px bg-border sm:block" />
 
               <UserMenu userName={userName} roleCode={roleCode} companyName={companyName} />
+=======
+              <div className="flex items-center gap-2">
+                <Link href="/notifications" className="hidden sm:block">
+                  <HeroButton variant="ghost" size="sm" isIconOnly aria-label="Notifikasi">
+                    <Bell className="size-4" />
+                  </HeroButton>
+                </Link>
+                <Link href="/ai" className="hidden md:block">
+                  <HeroButton variant="secondary" size="sm">
+                    <Sparkles className="mr-1.5 size-3.5" />
+                    AI
+                  </HeroButton>
+                </Link>
+                <div className="hidden lg:block">
+                  <AppDropdown
+                    label={
+                      <HeroButton variant="ghost" size="sm">
+                        Tools
+                      </HeroButton>
+                    }
+                    items={[
+                      {
+                        key: "import",
+                        label: "Import CSV",
+                        onAction: () => {
+                          window.location.href = "/import";
+                        },
+                      },
+                      {
+                        key: "reports",
+                        label: "Laporan FS",
+                        onAction: () => {
+                          window.location.href = "/reports";
+                        },
+                      },
+                      {
+                        key: "ping",
+                        label: "Toast uji",
+                        onAction: () => toast.info("Shell dropdown OK"),
+                      },
+                    ]}
+                  />
+                </div>
+                <Omnibox key={activeCompanyId} companyId={activeCompanyId} />
+                {companies.length > 1 ? (
+                  <form
+                    action={async (data) => {
+                      await queryClient.cancelQueries();
+                      queryClient.clear();
+                      await actionSwitchCompany(data);
+                    }}
+                    onSubmit={() => queryClient.clear()}
+                    className="hidden items-center gap-2 md:flex"
+                  >
+                    <Select name="companyId" defaultValue={activeCompanyId}>
+                      {companies.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </Select>
+                    <Button type="submit" variant="secondary">
+                      Ganti
+                    </Button>
+                  </form>
+                ) : null}
+                <Separator
+                  orientation="vertical"
+                  className="hidden h-6 sm:block"
+                />
+                <LogoutLink>
+                  <HeroButton variant="secondary" size="sm">
+                    Keluar
+                  </HeroButton>
+                </LogoutLink>
+              </div>
+>>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
             </div>
           </header>
 
