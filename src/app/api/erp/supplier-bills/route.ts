@@ -1,13 +1,15 @@
-import { requirePermission, requireTenant } from "@/lib/auth";
+import { requireView } from "@/lib/api-view";
+import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
+import { validationError } from "@/lib/errors";
 import { createSupplierBill } from "@/server/services/procurement";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-    const ctx = await requireTenant();
+    const ctx = await requireView("supplier-bills");
     const [bills, suppliers, products, pos] = await Promise.all([
       prisma.supplierBill.findMany({
         where: { companyId: ctx.companyId },
@@ -64,11 +66,13 @@ export async function POST(req: Request) {
         taxAmount?: string | number;
       }>;
     };
+    const purchaseOrderId = typeof body?.purchaseOrderId === "string" ? body.purchaseOrderId.trim() : "";
+    if (!purchaseOrderId) throw validationError("Tagihan tanpa PO belum didukung");
     const bill = await createSupplierBill({
       companyId: ctx.companyId,
       userId: ctx.user.id,
       supplierId: String(body.supplierId ?? ""),
-      purchaseOrderId: body.purchaseOrderId || undefined,
+      purchaseOrderId,
       supplierInvoiceNo: body.supplierInvoiceNo || undefined,
       items: body.items ?? [],
     });

@@ -5,20 +5,19 @@ import {
   Badge,
   Button,
   Card,
+  CheckboxList,
   EmptyState,
   Field,
   FormGrid,
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
 } from "@/components/ui";
 import { MutationError, QueryBoundary } from "@/components/query-state";
 import { useRfqMutation, useRfqQuery } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formToObject } from "@/lib/api-client";
 import { formatIdr } from "@/lib/money";
 import { cn } from "@/lib/cn";
@@ -90,8 +89,7 @@ export function RfqClient() {
     };
   }, [rfqs, quotations]);
 
-  const rfqsPage = useClientPage(rfqs, 20);
-
+  
   function toggle(mode: FormMode) {
     setFormMode((m) => (m === mode ? "none" : mode));
   }
@@ -189,19 +187,16 @@ export function RfqClient() {
                       ))}
                     </Select>
                   </Field>
-                  <Field label="Pemasok (Ctrl multi)">
-                    <select
+                  <Field
+                    label="Pemasok"
+                    hint="Centang satu atau lebih pemasok yang akan diminta penawaran harga."
+                  >
+                    <CheckboxList
                       name="supplierIds"
-                      multiple
+                      aria-label="Pemasok"
                       required
-                      className="h-28 w-full rounded-lg border border-border px-3 py-2 text-sm"
-                    >
-                      {data.suppliers.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
+                      items={data.suppliers.map((s) => ({ id: s.id, label: s.name }))}
+                    />
                   </Field>
                   <Field label="Catatan">
                     <Input name="notes" />
@@ -410,8 +405,8 @@ export function RfqClient() {
             ) : null}
 
             <div className="grid gap-4 xl:grid-cols-2">
-              <Card title={`Daftar RFQ (${rfqsPage.total})`}>
-                {rfqsPage.total === 0 ? (
+              <Card title={`Daftar RFQ (${rfqs.length})`}>
+                {rfqs.length === 0 ? (
                   <EmptyState
                     compact
                     icon={Send}
@@ -430,10 +425,10 @@ export function RfqClient() {
                   />
                 ) : (
                   <>
-                    <Table
+                    <Table pageSize={20} searchable columnToggle storageKey="rfq-rfqs" exportFileName="rfq-rfqs"
                       headers={["Nomor", "Status", "Vendor", "Quotations"]}
                     >
-                      {rfqsPage.items.map((r) => (
+                      {rfqs.map((r) => (
                         <tr key={r.id}>
                           <td className="px-3 py-2 font-medium text-[#0F4C75]">
                             {r.number}
@@ -450,13 +445,6 @@ export function RfqClient() {
                         </tr>
                       ))}
                     </Table>
-                    <PaginationBar
-                      page={rfqsPage.page}
-                      totalPages={rfqsPage.totalPages}
-                      total={rfqsPage.total}
-                      limit={rfqsPage.limit}
-                      onPageChange={rfqsPage.setPage}
-                    />
                   </>
                 )}
               </Card>

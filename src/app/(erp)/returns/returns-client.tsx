@@ -12,7 +12,6 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -22,7 +21,6 @@ import {
   useReturnsMutation,
   useReturnsQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { apiGet, apiPost, formToObject } from "@/lib/api-client";
 import { formatIdr } from "@/lib/money";
 import {
@@ -113,23 +111,10 @@ export function ReturnsClient() {
   const data = query.data as ReturnsData | undefined;
   const [formMode, setFormMode] = useState<FormMode>("none");
 
-  const salesReturnsPage = useClientPage(data?.salesReturns ?? [], 20);
-  const purchaseReturnsPage = useClientPage(data?.purchaseReturns ?? [], 20);
-  const claimsPage = useClientPage(data?.claims ?? [], 20);
-  const notesPage = useClientPage(
-    [
-      ...(cnQuery.data?.creditNotes ?? []).map((n) => ({
-        ...n,
-        noteType: "CN" as const,
-      })),
-      ...(cnQuery.data?.debitNotes ?? []).map((n) => ({
-        ...n,
-        noteType: "DN" as const,
-      })),
-    ],
-    20,
-  );
-
+  const notes = [
+    ...(cnQuery.data?.creditNotes ?? []).map((n) => ({ ...n, noteType: "CN" as const })),
+    ...(cnQuery.data?.debitNotes ?? []).map((n) => ({ ...n, noteType: "DN" as const })),
+  ];
   const stats = useMemo(() => {
     return {
       sr: data?.salesReturns.length ?? 0,
@@ -219,7 +204,8 @@ export function ReturnsClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const body = formToObject(e.currentTarget);
+                    const form = e.currentTarget;
+                    const body = formToObject(form);
                     mutation.mutate(
                       {
                         action: "sales_return",
@@ -236,7 +222,7 @@ export function ReturnsClient() {
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -316,7 +302,8 @@ export function ReturnsClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const body = formToObject(e.currentTarget);
+                    const form = e.currentTarget;
+                    const body = formToObject(form);
                     mutation.mutate(
                       {
                         action: "purchase_return",
@@ -333,7 +320,7 @@ export function ReturnsClient() {
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -414,14 +401,15 @@ export function ReturnsClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const form = e.currentTarget;
                     mutation.mutate(
                       {
                         action: "claim",
-                        ...formToObject(e.currentTarget),
+                        ...formToObject(form),
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -468,8 +456,8 @@ export function ReturnsClient() {
             ) : null}
 
             <div className="grid gap-4 xl:grid-cols-2">
-              <Card title={`Sales returns (${salesReturnsPage.total})`}>
-                {salesReturnsPage.total === 0 ? (
+              <Card title={`Sales returns (${(data?.salesReturns ?? []).length})`}>
+                {(data?.salesReturns ?? []).length === 0 ? (
                   <EmptyState
                     compact
                     icon={RotateCcw}
@@ -487,7 +475,7 @@ export function ReturnsClient() {
                   />
                 ) : (
                   <>
-                    <Table
+                    <Table pageSize={20} searchable columnToggle storageKey="returns-salesReturns" exportFileName="returns-salesReturns"
                       headers={[
                         "Nomor",
                         "Total",
@@ -496,7 +484,7 @@ export function ReturnsClient() {
                         "Aksi",
                       ]}
                     >
-                      {salesReturnsPage.items.map((r) => (
+                      {(data?.salesReturns ?? []).map((r) => (
                         <tr key={r.id}>
                           <td className="px-3 py-2 font-medium text-[#0F4C75]">
                             {r.number}
@@ -532,19 +520,12 @@ export function ReturnsClient() {
                         </tr>
                       ))}
                     </Table>
-                    <PaginationBar
-                      page={salesReturnsPage.page}
-                      totalPages={salesReturnsPage.totalPages}
-                      total={salesReturnsPage.total}
-                      limit={salesReturnsPage.limit}
-                      onPageChange={salesReturnsPage.setPage}
-                    />
                   </>
                 )}
               </Card>
 
-              <Card title={`Purchase returns (${purchaseReturnsPage.total})`}>
-                {purchaseReturnsPage.total === 0 ? (
+              <Card title={`Purchase returns (${(data?.purchaseReturns ?? []).length})`}>
+                {(data?.purchaseReturns ?? []).length === 0 ? (
                   <EmptyState
                     compact
                     icon={PackageMinus}
@@ -562,8 +543,8 @@ export function ReturnsClient() {
                   />
                 ) : (
                   <>
-                    <Table headers={["Nomor", "Total", "Status", "Aksi"]}>
-                      {purchaseReturnsPage.items.map((r) => (
+                    <Table pageSize={20} searchable columnToggle storageKey="returns-purchaseReturns" exportFileName="returns-purchaseReturns" headers={["Nomor", "Total", "Status", "Aksi"]}>
+                      {(data?.purchaseReturns ?? []).map((r) => (
                         <tr key={r.id}>
                           <td className="px-3 py-2 font-medium text-[#0F4C75]">
                             {r.number}
@@ -596,13 +577,6 @@ export function ReturnsClient() {
                         </tr>
                       ))}
                     </Table>
-                    <PaginationBar
-                      page={purchaseReturnsPage.page}
-                      totalPages={purchaseReturnsPage.totalPages}
-                      total={purchaseReturnsPage.total}
-                      limit={purchaseReturnsPage.limit}
-                      onPageChange={purchaseReturnsPage.setPage}
-                    />
                   </>
                 )}
               </Card>
@@ -642,7 +616,7 @@ export function ReturnsClient() {
                 </Button>
               </div>
               <MutationError error={cnMutation.error} />
-              {notesPage.total === 0 ? (
+              {notes.length === 0 ? (
                 <EmptyState
                   compact
                   icon={FileText}
@@ -651,8 +625,8 @@ export function ReturnsClient() {
                 />
               ) : (
                 <>
-                  <Table headers={["Tipe", "Nomor", "Total", "Status"]}>
-                    {notesPage.items.map((n) => (
+                  <Table pageSize={20} searchable columnToggle storageKey="returns-notes" exportFileName="returns-notes" headers={["Tipe", "Nomor", "Total", "Status"]}>
+                    {notes.map((n) => (
                       <tr key={n.id}>
                         <td className="px-3 py-2">{n.noteType}</td>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
@@ -667,19 +641,12 @@ export function ReturnsClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={notesPage.page}
-                    totalPages={notesPage.totalPages}
-                    total={notesPage.total}
-                    limit={notesPage.limit}
-                    onPageChange={notesPage.setPage}
-                  />
                 </>
               )}
             </Card>
 
-            <Card title={`Claims (${claimsPage.total})`}>
-              {claimsPage.total === 0 ? (
+            <Card title={`Claims (${(data?.claims ?? []).length})`}>
+              {(data?.claims ?? []).length === 0 ? (
                 <EmptyState
                   compact
                   icon={ShieldAlert}
@@ -697,7 +664,7 @@ export function ReturnsClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="returns-claims" exportFileName="returns-claims"
                     headers={[
                       "Nomor",
                       "Tipe",
@@ -706,7 +673,7 @@ export function ReturnsClient() {
                       "Status",
                     ]}
                   >
-                    {claimsPage.items.map((c) => (
+                    {(data?.claims ?? []).map((c) => (
                       <tr key={c.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {c.number}
@@ -722,13 +689,6 @@ export function ReturnsClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={claimsPage.page}
-                    totalPages={claimsPage.totalPages}
-                    total={claimsPage.total}
-                    limit={claimsPage.limit}
-                    onPageChange={claimsPage.setPage}
-                  />
                 </>
               )}
             </Card>

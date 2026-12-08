@@ -47,38 +47,61 @@ export async function listNotifications(companyId: string, userId: string) {
   });
 }
 
-export async function markNotificationRead(id: string, userId: string) {
+export async function markNotificationRead(id: string, userId: string, companyId: string) {
   return prisma.notification.updateMany({
-    where: { id, userId, readAt: null },
+    where: { id, userId, companyId, readAt: null },
     data: { readAt: new Date() },
   });
 }
+export function isSmtpConfigured() {
+  return Boolean(process.env.SMTP_HOST);
+}
 
-/** Dev/simple sender: marks pending emails as SENT (log body). Hook real SMTP later. */
-export async function flushEmailOutbox(limit = 20) {
+/**
+ * ponytail: SMTP stub blocked on nodemailer (lead owns deps). Swap sendViaSmtp
+ * for real transport when installed. No SMTP_HOST → DELIVERY_FAILED, never SENT.
+ * Failed rows retry on each flush; no attempt/backoff/atomic claim (schema frozen).
+ * Add attempts + lease when schema unlocks; concurrent flushes can duplicate emails.
+ */
+export async function flushEmailOutbox(companyId: string, limit = 20) {
   const pending = await prisma.emailOutbox.findMany({
-    where: { status: "PENDING" },
+    where: { companyId, status: { in: ["PENDING", "DELIVERY_FAILED"] } },
     orderBy: { createdAt: "asc" },
     take: limit,
   });
 
+  let sent = 0;
+  let failed = 0;
   for (const mail of pending) {
-    try {
-      console.info("[email]", mail.toEmail, mail.subject);
+    if (!isSmtpConfigured()) {
       await prisma.emailOutbox.update({
         where: { id: mail.id },
-        data: { status: "SENT", sentAt: new Date() },
+        data: { status: "DELIVERY_FAILED", sentAt: null, error: "SMTP_HOST is not configured" },
       });
-    } catch (error) {
-      await prisma.emailOutbox.update({
-        where: { id: mail.id },
-        data: {
-          status: "FAILED",
-          error: error instanceof Error ? error.message : "send failed",
-        },
-      });
+      failed++;
+      continue;
     }
+    try {
+      await sendViaSmtp(mail);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "unknown SMTP error";
+      await prisma.emailOutbox.update({
+        where: { id: mail.id },
+        data: { status: "DELIVERY_FAILED", sentAt: null, error: message },
+      });
+      failed++;
+      continue;
+    }
+    await prisma.emailOutbox.update({
+      where: { id: mail.id },
+      data: { status: "SENT", sentAt: new Date(), error: null },
+    });
+    sent++;
   }
+  return { processed: pending.length, sent, failed };
+}
 
-  return { processed: pending.length };
+/** Single seam: swap body for nodemailer.sendMail once lead installs it. */
+export async function sendViaSmtp(_mail: { toEmail: string; subject: string; body: string }) {
+  throw new Error("SMTP transport not implemented (nodemailer approval pending)");
 }

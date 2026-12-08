@@ -7,11 +7,11 @@ import {
   Card,
   EmptyState,
   Field,
+  FilterChips,
   FormGrid,
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -21,9 +21,7 @@ import {
   usePurchaseRequestMutation,
   usePurchaseRequestsQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formToObject } from "@/lib/api-client";
-import { cn } from "@/lib/cn";
 import {
   CheckCircle2,
   ClipboardList,
@@ -41,49 +39,6 @@ function prTone(
   if (s === "DRAFT" || s === "PENDING") return "warning";
   if (s === "CANCELLED" || s === "REJECTED") return "danger";
   return "default";
-}
-
-function FilterChips<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  options: Array<{ id: T; label: string; count?: number }>;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((o) => {
-        const active = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onChange(o.id)}
-            className={cn(
-              "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-              active
-                ? "border-[#0F4C75] bg-[#0F4C75] text-white"
-                : "border-border/70 bg-white text-muted hover:border-[#0F4C75]/30 hover:text-[#0F4C75]",
-            )}
-          >
-            {o.label}
-            {typeof o.count === "number" ? (
-              <span
-                className={cn(
-                  "ml-1.5 tabular-nums",
-                  active ? "text-white/80" : "text-muted",
-                )}
-              >
-                {o.count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 export function PurchaseRequestsClient() {
@@ -127,8 +82,7 @@ export function PurchaseRequestsClient() {
     });
   }, [requests, filter]);
 
-  const requestsPage = useClientPage(filtered, 20);
-
+  
   return (
     <ListPageShell>
       <PageHeader
@@ -174,7 +128,8 @@ export function PurchaseRequestsClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const body = formToObject(e.currentTarget);
+                    const form = e.currentTarget;
+                    const body = formToObject(form);
                     mutation.mutate(
                       {
                         action: "create",
@@ -189,7 +144,7 @@ export function PurchaseRequestsClient() {
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setShowCreate(false);
                         },
                       },
@@ -258,7 +213,6 @@ export function PurchaseRequestsClient() {
                   value={filter}
                   onChange={(v) => {
                     setFilter(v);
-                    requestsPage.setPage(1);
                   }}
                   options={[
                     {
@@ -281,7 +235,7 @@ export function PurchaseRequestsClient() {
                 />
               </div>
 
-              {requestsPage.total === 0 ? (
+              {filtered.length === 0 ? (
                 <EmptyState
                   compact
                   icon={ClipboardList}
@@ -308,8 +262,8 @@ export function PurchaseRequestsClient() {
                 />
               ) : (
                 <>
-                  <Table headers={["Nomor", "Status", "Item", "Aksi"]}>
-                    {requestsPage.items.map((pr) => (
+                  <Table pageSize={20} searchable columnToggle storageKey="requests-requests" exportFileName="requests-requests" headers={["Nomor", "Status", "Item", "Aksi"]}>
+                    {filtered.map((pr) => (
                       <tr key={pr.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {pr.number}
@@ -343,13 +297,6 @@ export function PurchaseRequestsClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={requestsPage.page}
-                    totalPages={requestsPage.totalPages}
-                    total={requestsPage.total}
-                    limit={requestsPage.limit}
-                    onPageChange={requestsPage.setPage}
-                  />
                 </>
               )}
             </Card>

@@ -2,15 +2,18 @@
 
 import { useMemo, useState } from "react";
 import {
+  AppSwitch,
   Badge,
   Button,
   Card,
   EmptyState,
   Field,
+  FilterChips,
   FormGrid,
   Input,
   ListPageShell,
   PageHeader,
+  SearchInput,
   Select,
   StatCard,
   Table,
@@ -26,7 +29,6 @@ import {
   BookOpen,
   FolderTree,
   Plus,
-  Search,
 } from "lucide-react";
 
 const TYPES = [
@@ -152,14 +154,15 @@ export function AccountsClient() {
                 className="space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const form = e.currentTarget;
                   mutation.mutate(
                     {
                       action: "create",
-                      ...formToObject(e.currentTarget),
+                      ...formToObject(form),
                     },
                     {
                       onSuccess: () => {
-                        e.currentTarget.reset();
+                        form.reset();
                         setFormMode("none");
                       },
                     },
@@ -173,7 +176,7 @@ export function AccountsClient() {
                   <Field label="Nama">
                     <Input name="name" required />
                   </Field>
-                  <Field label="Tipe">
+                  <Field label="Tipe" hint="Kelompok akun di laporan keuangan: ASSET, LIABILITY, EQUITY (neraca) serta REVENUE dan EXPENSE (laba rugi).">
                     <Select name="type" defaultValue="EXPENSE">
                       {TYPES.map((t) => (
                         <option key={t} value={t}>
@@ -182,7 +185,7 @@ export function AccountsClient() {
                       ))}
                     </Select>
                   </Field>
-                  <Field label="Saldo normal">
+                  <Field label="Saldo normal" hint="Sisi yang menambah saldo akun. Aset & beban umumnya DEBIT; kewajiban, ekuitas & pendapatan umumnya CREDIT.">
                     <Select name="normalBalance" defaultValue="DEBIT">
                       <option value="DEBIT">DEBIT</option>
                       <option value="CREDIT">CREDIT</option>
@@ -212,14 +215,15 @@ export function AccountsClient() {
                 className="space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const form = e.currentTarget;
                   mutation.mutate(
                     {
                       action: "cost_center",
-                      ...formToObject(e.currentTarget),
+                      ...formToObject(form),
                     },
                     {
                       onSuccess: () => {
-                        e.currentTarget.reset();
+                        form.reset();
                         setFormMode("none");
                       },
                     },
@@ -257,44 +261,25 @@ export function AccountsClient() {
             })`}
           >
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <div className="relative min-w-0 flex-1 sm:max-w-xs">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
-                <Input
-                  className="pl-8"
-                  placeholder="Cari kode / nama..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setTypeFilter("ALL")}
-                  className={cn(
-                    "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-                    typeFilter === "ALL"
-                      ? "border-[#0F4C75] bg-[#0F4C75] text-white"
-                      : "border-border/70 bg-white text-muted",
-                  )}
-                >
-                  Semua
-                </button>
-                {TYPES.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setTypeFilter(t)}
-                    className={cn(
-                      "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-                      typeFilter === t
-                        ? "border-[#0F4C75] bg-[#0F4C75] text-white"
-                        : "border-border/70 bg-white text-muted hover:border-[#0F4C75]/30",
-                    )}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
+              <SearchInput
+                className="min-w-0 flex-1 sm:max-w-xs"
+                placeholder="Cari kode / nama..."
+                value={search}
+                onChange={setSearch}
+              />
+              <FilterChips
+                aria-label="Filter tipe akun"
+                value={typeFilter}
+                onChange={setTypeFilter}
+                options={[
+                  { id: "ALL", label: "Semua", count: accounts.length },
+                  ...TYPES.map((t) => ({
+                    id: t as string,
+                    label: t,
+                    count: accounts.filter((a) => a.type === t).length,
+                  })),
+                ]}
+              />
             </div>
 
             {filtered.length === 0 ? (
@@ -339,39 +324,39 @@ export function AccountsClient() {
                     </td>
                     <td className="px-3 py-2">{a.normalBalance}</td>
                     <td className="px-3 py-2">
-                      <Badge tone={a.isActive ? "success" : "danger"}>
-                        {a.isActive ? "Aktif" : "Nonaktif"}
-                      </Badge>
+                      <AppSwitch
+                        size="sm"
+                        aria-label={`Status akun ${a.code}`}
+                        isSelected={a.isActive}
+                        isDisabled={mutation.isPending}
+                        onChange={(next) =>
+                          mutation.mutate({
+                            action: "update",
+                            id: a.id,
+                            isActive: next,
+                          })
+                        }
+                      >
+                        <span className="text-xs text-muted">
+                          {a.isActive ? "Aktif" : "Nonaktif"}
+                        </span>
+                      </AppSwitch>
                     </td>
                     <td className="px-3 py-2">
                       <div className="flex flex-wrap gap-1">
                         <Button
                           type="button"
-                          variant="secondary"
+                          size="sm"
+                          variant="danger-soft"
                           disabled={mutation.isPending}
-                          onClick={() =>
-                            mutation.mutate({
-                              action: "update",
-                              id: a.id,
-                              isActive: !a.isActive,
-                            })
-                          }
-                        >
-                          {a.isActive ? "Nonaktifkan" : "Aktifkan"}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          disabled={mutation.isPending}
-                          onClick={() => {
-                            if (
-                              !confirm(
-                                `Hapus akun ${a.code}? (soft-disable jika sudah dipakai)`,
-                              )
-                            )
-                              return;
-                            mutation.mutate({ action: "delete", id: a.id });
+                          confirm={{
+                            title: `Hapus akun ${a.code}?`,
+                            description: "Jika akun sudah dipakai di transaksi, akun hanya akan dinonaktifkan (soft-disable).",
+                            confirmLabel: "Ya, hapus",
                           }}
+                          onClick={() =>
+                            mutation.mutate({ action: "delete", id: a.id })
+                          }
                         >
                           Hapus
                         </Button>

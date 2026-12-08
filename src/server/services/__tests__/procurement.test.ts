@@ -1,3 +1,4 @@
+import { postFromRule } from "@/server/services/accounting";
 import {
   approvePurchaseOrder,
   approvePurchaseRequest,
@@ -9,6 +10,8 @@ import {
   postGoodsReceipt,
   postSupplierPayment,
   reviewThreeWayMatch,
+  matchThreeWayLines,
+  scoreQuotations,
   submitPurchaseOrder,
   submitVendorQuotation,
 } from "@/server/services/procurement";
@@ -62,6 +65,15 @@ Object.assign(prismaMock, {
   $transaction: jest.fn(),
 });
 
+// Shared per-test transaction client: $queryRaw lock + tenant-scoped delegates.
+const makeTx = () => ({
+  $queryRaw: jest.fn(async () => [{ id: "c" }]),
+  supplier: { findFirst: jest.fn(async () => ({ id: "s" })) },
+  product: { count: jest.fn(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.length) },
+  warehouse: { findFirst: jest.fn(async () => ({ id: "w" })) },
+  auditLog: { create: jest.fn(async ({ data }) => data) },
+});
+
 jest.mock("@/lib/db", () => ({
   get prisma() {
     return prismaMock;
@@ -83,7 +95,7 @@ jest.mock("@/lib/idempotency", () => ({
 }));
 
 jest.mock("@/server/services/accounting", () => ({
-  postFromRule: jest.fn(async () => null),
+  postFromRule: jest.fn(async () => ({ id: "journal" })),
 }));
 
 jest.mock("@/server/services/inventory", () => ({
@@ -94,11 +106,15 @@ jest.mock("@/server/services/notifications", () => ({
   notifyUser: jest.fn(async () => ({ id: "n1" })),
 }));
 
+jest.mock("@/server/services/approvals", () => ({ assertApprovalRole: jest.fn(async () => undefined) }));
+
 describe("procurement", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(postFromRule).mockClear();
     prismaMock.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => {
       const tx = {
+        ...makeTx(),
         purchaseOrder: {
           create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
             id: "po1",
@@ -107,7 +123,7 @@ describe("procurement", () => {
             items: [{ id: "poi1", productId: "p1", quantity: "10", quantityReceived: "0", unitPrice: "100" }],
             supplier: { id: "s1", name: "Sup" },
           })),
-          findFirst: jest.fn(),
+          findFirst: jest.fn(async () => ({ id: "po", supplierId: "s", status: "APPROVED" })),
           update: jest.fn(async ({ data }: { data: unknown }) => data),
           item: {},
         },
@@ -143,6 +159,7 @@ describe("procurement", () => {
           findFirst: jest.fn(),
           update: jest.fn(async () => ({})),
         },
+        threeWayMatch: { findFirst: jest.fn(async () => ({ isMatched: true, status: "APPROVED" })) },
         supplierPayment: {
           create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
             id: "sp1",
@@ -245,8 +262,9 @@ describe("procurement", () => {
     // existing idempotency
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         goodsReceipt: {
-          findUnique: jest.fn(async () => ({ id: "exist" })),
+          findUnique: jest.fn(async () => ({ id: "exist", purchaseOrderId: "po", warehouseId: "w" })),
         },
       }),
     );
@@ -258,11 +276,12 @@ describe("procurement", () => {
       items: [{ productId: "p1", quantityReceived: 1 }],
       idempotencyKey: "k",
     });
-    expect(existing).toEqual({ id: "exist" });
+    expect(existing).toMatchObject({ id: "exist" });
 
     // empty items
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         goodsReceipt: { findUnique: jest.fn(async () => null) },
         purchaseOrder: {
           findFirst: jest.fn(async () => ({
@@ -288,6 +307,7 @@ describe("procurement", () => {
     // PO not found
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         goodsReceipt: { findUnique: jest.fn(async () => null) },
         purchaseOrder: { findFirst: jest.fn(async () => null) },
       }),
@@ -305,6 +325,7 @@ describe("procurement", () => {
     // bad status
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         goodsReceipt: { findUnique: jest.fn(async () => null) },
         purchaseOrder: {
           findFirst: jest.fn(async () => ({
@@ -330,6 +351,7 @@ describe("procurement", () => {
     // success partial
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         goodsReceipt: {
           findUnique: jest.fn(async () => null),
           create: jest.fn(async () => ({
@@ -380,6 +402,7 @@ describe("procurement", () => {
     // product not on PO / qty errors
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         goodsReceipt: { findUnique: jest.fn(async () => null) },
         purchaseOrder: {
           findFirst: jest.fn(async () => ({
@@ -430,6 +453,7 @@ describe("procurement", () => {
 
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         goodsReceipt: { findUnique: jest.fn(async () => null) },
         purchaseOrder: { findFirst: jest.fn(async () => basePo) },
       }),
@@ -446,6 +470,7 @@ describe("procurement", () => {
 
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         goodsReceipt: { findUnique: jest.fn(async () => null) },
         purchaseOrder: { findFirst: jest.fn(async () => basePo) },
       }),
@@ -463,6 +488,7 @@ describe("procurement", () => {
     // full receive updates status RECEIVED
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         goodsReceipt: {
           findUnique: jest.fn(async () => null),
           create: jest.fn(async () => ({
@@ -494,6 +520,7 @@ describe("procurement", () => {
     // anyReceived false branch (refresh shows zero) keeps previous status
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         goodsReceipt: {
           findUnique: jest.fn(async () => null),
           create: jest.fn(async () => ({
@@ -529,6 +556,7 @@ describe("procurement", () => {
         companyId: "c",
         userId: "u",
         supplierId: "s",
+        purchaseOrderId: "po",
         items: [],
       }),
     ).rejects.toThrow("Minimal 1 item");
@@ -574,11 +602,14 @@ describe("procurement", () => {
 
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
+        threeWayMatch: { findFirst: jest.fn(async () => ({ isMatched: true, status: "APPROVED" })) },
         supplierPayment: {
           create: jest.fn(async () => ({ id: "sp1", number: "SP/1" })),
         },
         supplierBill: {
           findFirst: jest.fn(async () => null),
+          update: jest.fn(async () => ({})),
         },
       }),
     );
@@ -594,12 +625,16 @@ describe("procurement", () => {
 
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
+        threeWayMatch: { findFirst: jest.fn(async () => ({ isMatched: true, status: "APPROVED" })) },
         supplierPayment: {
           create: jest.fn(async () => ({ id: "sp1", number: "SP/1" })),
         },
         supplierBill: {
           findFirst: jest.fn(async () => ({
             id: "b1",
+            supplierId: "s",
+            status: "OPEN",
             balance: "50",
             amountPaid: "0",
             total: "50",
@@ -620,12 +655,16 @@ describe("procurement", () => {
 
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
+        threeWayMatch: { findFirst: jest.fn(async () => ({ isMatched: true, status: "APPROVED" })) },
         supplierPayment: {
           create: jest.fn(async () => ({ id: "sp1", number: "SP/1" })),
         },
         supplierBill: {
           findFirst: jest.fn(async () => ({
             id: "b1",
+            supplierId: "s",
+            status: "OPEN",
             balance: "100",
             amountPaid: "0",
             total: "100",
@@ -648,12 +687,16 @@ describe("procurement", () => {
     // partial payment => PARTIALLY_PAID
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
+        threeWayMatch: { findFirst: jest.fn(async () => ({ isMatched: true, status: "APPROVED" })) },
         supplierPayment: {
           create: jest.fn(async () => ({ id: "sp2", number: "SP/2" })),
         },
         supplierBill: {
           findFirst: jest.fn(async () => ({
             id: "b1",
+            supplierId: "s",
+            status: "OPEN",
             balance: "100",
             amountPaid: "0",
             total: "100",
@@ -669,14 +712,18 @@ describe("procurement", () => {
       amount: 40,
       allocations: [{ billId: "b1", amount: 40 }],
     });
+  });
 
-    // bill without taxAmount default
-    await createSupplierBill({
+  it.each(["", "   "])("rejects a blank PO (%j) before opening a transaction", async (purchaseOrderId) => {
+    await expect(createSupplierBill({
       companyId: "c",
       userId: "u",
       supplierId: "s",
+      purchaseOrderId,
       items: [{ description: "Item", quantity: 1, unitPrice: 10 }],
-    });
+    })).rejects.toMatchObject({ code: "VALIDATION", message: "Tagihan tanpa PO belum didukung" });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(postFromRule).not.toHaveBeenCalled();
   });
 
   it("PR RFQ award and match", async () => {
@@ -748,6 +795,7 @@ describe("procurement", () => {
     // award not found
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         vendorQuotation: {
           findFirst: jest.fn(async () => null),
         },
@@ -765,6 +813,7 @@ describe("procurement", () => {
     // award without product items
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         vendorQuotation: {
           findFirst: jest.fn(async () => ({
             id: "vq1",
@@ -791,6 +840,7 @@ describe("procurement", () => {
     // award with products -> PO
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
+        ...makeTx(),
         vendorQuotation: {
           findFirst: jest.fn(async () => ({
             id: "vq1",
@@ -827,6 +877,15 @@ describe("procurement", () => {
     });
     expect(awarded.purchaseOrder?.id).toBe("po2");
 
+    const reviewTx = {
+      ...makeTx(),
+      goodsReceipt: prismaMock.goodsReceipt,
+      supplierBill: prismaMock.supplierBill,
+      threeWayMatch: { ...prismaMock.threeWayMatch, findFirst: jest.fn(async () => null) },
+    };
+    for (let i = 0; i < 4; i++) {
+      prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn(reviewTx));
+    }
     prismaMock.goodsReceipt.findFirst.mockResolvedValue(null);
     prismaMock.supplierBill.findFirst.mockResolvedValue(null);
     await expect(
@@ -840,13 +899,21 @@ describe("procurement", () => {
 
     prismaMock.goodsReceipt.findFirst.mockResolvedValue({
       id: "gr",
+      companyId: "c",
+      status: "POSTED",
       purchaseOrderId: "po",
-      items: [{ quantityReceived: "10", unitCost: "10" }],
+      supplierId: "s1",
+      purchaseOrder: { companyId: "c", supplierId: "s1", id: "po", items: [{ productId: "p", quantity: "10", unitPrice: "10" }] },
+      items: [{ productId: "p", quantityReceived: "10", unitCost: "10" }],
     });
     prismaMock.supplierBill.findFirst.mockResolvedValue({
       id: "sb",
+      companyId: "c",
+      status: "OPEN",
+      purchaseOrderId: "po",
+      supplierId: "s1",
       subtotal: "100",
-      items: [{ quantity: "10" }],
+      items: [{ productId: "p", quantity: "10", unitPrice: "10" }],
     });
     prismaMock.threeWayMatch.create.mockResolvedValue({ id: "m", isMatched: true });
     const match = await reviewThreeWayMatch({
@@ -856,17 +923,28 @@ describe("procurement", () => {
       supplierBillId: "sb",
     });
     expect(match.id).toBe("m");
+    expect(prismaMock.threeWayMatch.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ isMatched: true }) }),
+    );
 
     // unmatched variance
     prismaMock.goodsReceipt.findFirst.mockResolvedValue({
       id: "gr",
+      companyId: "c",
+      status: "POSTED",
       purchaseOrderId: "po",
-      items: [{ quantityReceived: "5", unitCost: "10" }],
+      supplierId: "s1",
+      purchaseOrder: { companyId: "c", supplierId: "s1", id: "po", items: [{ productId: "p", quantity: "10", unitPrice: "10" }] },
+      items: [{ productId: "p", quantityReceived: "5", unitCost: "10" }],
     });
     prismaMock.supplierBill.findFirst.mockResolvedValue({
       id: "sb",
+      companyId: "c",
+      status: "OPEN",
+      purchaseOrderId: "po",
+      supplierId: "s1",
       subtotal: "200",
-      items: [{ quantity: "10" }],
+      items: [{ productId: "p", quantity: "10", unitPrice: "10" }],
     });
     prismaMock.threeWayMatch.create.mockResolvedValue({ id: "m2", isMatched: false });
     await reviewThreeWayMatch({
@@ -875,5 +953,423 @@ describe("procurement", () => {
       goodsReceiptId: "gr",
       supplierBillId: "sb",
     });
+    expect(prismaMock.threeWayMatch.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ isMatched: false }) }),
+    );
+
+    // supplier mismatch bill vs GR -> conflict
+    prismaMock.goodsReceipt.findFirst.mockResolvedValue({
+      id: "gr",
+      companyId: "c",
+      status: "POSTED",
+      purchaseOrderId: "po",
+      supplierId: "s1",
+      purchaseOrder: { companyId: "c", supplierId: "s1", id: "po", items: [{ productId: "p", quantity: "10", unitPrice: "10" }] },
+      items: [{ productId: "p", quantityReceived: "10", unitCost: "10" }],
+    });
+    prismaMock.supplierBill.findFirst.mockResolvedValue({
+      id: "sb",
+      companyId: "c",
+      status: "OPEN",
+      purchaseOrderId: "po",
+      supplierId: "s2",
+      items: [{ productId: "p", quantity: "10", unitPrice: "10" }],
+    });
+    await expect(
+      reviewThreeWayMatch({
+        companyId: "c",
+        userId: "u",
+        goodsReceiptId: "gr",
+        supplierBillId: "sb",
+      }),
+    ).rejects.toThrow("Bill dan GR bukan dari PO yang sama");
+  });
+
+  it("matchThreeWayLines matches per product line", () => {
+    const po = [{ productId: "p1", quantity: "10", unitPrice: "10" }];
+    const gr = [{ productId: "p1", quantityReceived: "10", unitCost: "10" }];
+    const matched = matchThreeWayLines(po, gr, [{ productId: "p1", quantity: "10", unitPrice: "10" }]);
+    expect(matched.isMatched).toBe(true);
+    expect(matched.lines[0].matched).toBe(true);
+    const priced = matchThreeWayLines(po, gr, [{ productId: "p1", quantity: "10", unitPrice: "15" }]);
+    expect(priced.isMatched).toBe(false);
+    expect(Number(priced.lines[0].priceVariance)).toBe(50);
+    const svc = matchThreeWayLines(po, gr, [{ productId: null, quantity: "10", unitPrice: "10" }]);
+    expect(svc.isMatched).toBe(false);
+  });
+
+  it("scoreQuotations ranks by lowest total", () => {
+    const scored = scoreQuotations([
+      { id: "a", supplierId: "s1", total: "120" },
+      { id: "b", supplierId: "s2", total: 100, validUntil: new Date("2030-01-01") },
+      { id: "c", supplierId: "s3", total: 100, validUntil: new Date("2031-01-01") },
+    ]);
+    expect(scored.map((q) => q.id)).toEqual(["c", "b", "a"]);
+    expect(scored[0].score).toBe(100);
+    expect(scored[2].score).toBeCloseTo(83.33);
+  });
+
+  it("awardRfq enforces contract ceiling and consumes it", async () => {
+    const quotation = {
+      id: "vq1",
+      supplierId: "s1",
+      subtotal: "100",
+      taxAmount: "0",
+      total: "100",
+      items: [{ productId: "p1", description: "Item", quantity: "1", unitPrice: "100", total: "100" }],
+    };
+    const contract = (ceiling: string | null, used: string) => ({
+      id: "ct1",
+      number: "CT/1",
+      ceilingAmount: ceiling,
+      usedAmount: used,
+    });
+
+    // over ceiling -> blocked
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        ...makeTx(),
+        vendorQuotation: { findFirst: jest.fn(async () => quotation) },
+        purchaseContract: {
+          findFirst: jest.fn(async () => contract("150", "100")),
+          update: jest.fn(async () => ({})),
+        },
+      }),
+    );
+    await expect(
+      awardRfq({ companyId: "c", userId: "u", rfqId: "rfq1", quotationId: "vq1", contractId: "ct1" }),
+    ).rejects.toThrow("Award melebihi sisa plafon kontrak CT/1");
+
+    // within ceiling -> PO linked + usedAmount incremented
+    const contractUpdate = jest.fn(async () => ({}));
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        ...makeTx(),
+        vendorQuotation: {
+          findFirst: jest.fn(async () => quotation),
+          updateMany: jest.fn(async () => ({})),
+          update: jest.fn(async () => ({})),
+        },
+        requestForQuotation: { update: jest.fn(async () => ({})) },
+        purchaseContract: {
+          findFirst: jest.fn(async () => contract("200", "50")),
+          update: contractUpdate,
+        },
+        purchaseOrder: {
+          create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+            id: "po3",
+            number: "PO/3",
+            ...data,
+            items: [],
+          })),
+        },
+      }),
+    );
+    const awarded = await awardRfq({
+      companyId: "c",
+      userId: "u",
+      rfqId: "rfq1",
+      quotationId: "vq1",
+      contractId: "ct1",
+    });
+    expect(awarded.purchaseOrder?.id).toBe("po3");
+    expect(contractUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ usedAmount: "150.00" }),
+      }),
+    );
+
+    // unknown contractId -> not found
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        ...makeTx(),
+        vendorQuotation: { findFirst: jest.fn(async () => quotation) },
+        purchaseContract: { findFirst: jest.fn(async () => null) },
+      }),
+    );
+    await expect(
+      awardRfq({ companyId: "c", userId: "u", rfqId: "rfq1", quotationId: "vq1", contractId: "nope" }),
+    ).rejects.toThrow("Kontrak tidak ditemukan");
+  });
+
+  it("postSupplierPayment blocks on failed match", async () => {
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        ...makeTx(),
+        supplierPayment: { create: jest.fn(async () => ({ id: "sp9", number: "SP/9" })) },
+        supplierBill: {
+          findFirst: jest.fn(async () => ({
+            id: "b1",
+            supplierId: "s",
+            status: "OPEN",
+            number: "SB/1",
+            purchaseOrderId: "po1",
+            balance: "100",
+            amountPaid: "0",
+            total: "100",
+          })),
+          update: jest.fn(async () => ({})),
+        },
+        threeWayMatch: {
+          findFirst: jest.fn(async () => ({ isMatched: false, status: "REVIEW", purchaseOrderId: "po1" })),
+        },
+      }),
+    );
+    await expect(
+      postSupplierPayment({
+        companyId: "c",
+        userId: "u",
+        supplierId: "s",
+        amount: 100,
+        allocations: [{ billId: "b1", amount: 100 }],
+      }),
+    ).rejects.toThrow("Bill belum lolos three-way match");
+
+    // unmatched PO on allocation
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
+      fn({
+        ...makeTx(),
+        supplierPayment: { create: jest.fn(async () => ({ id: "sp9", number: "SP/9" })) },
+        supplierBill: {
+          findFirst: jest.fn(async () => ({
+            id: "b1",
+            supplierId: "s",
+            status: "OPEN",
+            number: "SB/1",
+            purchaseOrderId: "po1",
+            balance: "100",
+            amountPaid: "0",
+            total: "100",
+          })),
+          update: jest.fn(async () => ({})),
+        },
+        threeWayMatch: {
+          findFirst: jest.fn(async () => ({ isMatched: true, status: "APPROVED", purchaseOrderId: "other" })),
+        },
+      }),
+    );
+    await expect(
+      postSupplierPayment({
+        companyId: "c",
+        userId: "u",
+        supplierId: "s",
+        amount: 100,
+        allocations: [{ billId: "b1", amount: 100 }],
+      }),
+    ).rejects.toThrow("Bill belum lolos three-way match");
+  });
+
+  it("postGoodsReceipt rejects duplicate products before creating receipt", async () => {
+    const create = jest.fn();
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn({
+        ...makeTx(),
+      goodsReceipt: { findUnique: jest.fn(async () => null), create },
+      purchaseOrder: { findFirst: jest.fn(async () => ({
+        id: "po", status: "APPROVED", supplierId: "s",
+        items: [{ id: "poi", productId: "p1", quantity: "10", quantityReceived: "0", unitPrice: "10" }],
+      })) },
+    }));
+    await expect(postGoodsReceipt({
+      companyId: "c", userId: "u", purchaseOrderId: "po", warehouseId: "w",
+      items: [{ productId: "p1", quantityReceived: 3 }, { productId: "p1", quantityReceived: 3 }],
+    })).rejects.toThrow("Produk penerimaan duplikat");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ billId: "b1", amount: 0 }, { billId: "b2", amount: 100 }],
+    [{ billId: "b1", amount: -10 }, { billId: "b2", amount: 110 }],
+    [{ billId: "b1", amount: "Infinity" }, { billId: "b2", amount: "-Infinity" }],
+  ])("postSupplierPayment rejects nonpositive or nonfinite allocations: %j", async (...allocations) => {
+    await expect(postSupplierPayment({
+      companyId: "c", userId: "u", supplierId: "s", amount: 100, allocations,
+    })).rejects.toMatchObject({ code: "VALIDATION" });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["other", "OPEN", "Tagihan bukan milik pemasok ini"],
+    ["s", "DRAFT", "Tagihan tidak dapat menerima pembayaran"],
+    ["s", "PAID", "Tagihan tidak dapat menerima pembayaran"],
+    ["s", "CANCELLED", "Tagihan tidak dapat menerima pembayaran"],
+  ])("postSupplierPayment rejects supplier %s, status %s", async (supplierId, status, message) => {
+    const update = jest.fn();
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn({
+        ...makeTx(),
+      supplierPayment: { create: jest.fn(async () => ({ id: "sp1", number: "SP/1" })) },
+      supplierBill: { findFirst: jest.fn(async () => ({
+        id: "b1", supplierId, status, balance: "100", amountPaid: "0", total: "100",
+      })), update },
+    }));
+    await expect(postSupplierPayment({
+      companyId: "c", userId: "u", supplierId: "s", amount: 50,
+      allocations: [{ billId: "b1", amount: 50 }],
+    })).rejects.toThrow(message);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+
+  it("payment revalidates stored match evidence and rejects a receipt already claimed by another bill", async () => {
+    const receipt = {
+      id: "gr", companyId: "c", status: "POSTED", purchaseOrderId: "po", supplierId: "s",
+      items: [{ productId: "p1", quantityReceived: "10", unitCost: "10" }],
+      purchaseOrder: { companyId: "c", id: "po", supplierId: "s", items: [{ productId: "p1", quantity: "10", unitPrice: "10" }] },
+    };
+    const evidence = {
+      id: "b1", companyId: "c", purchaseOrderId: "po", supplierId: "s", status: "OPEN",
+      items: [{ productId: "p1", quantity: "10", unitPrice: "10" }],
+    };
+    const payment = { companyId: "c", userId: "u", supplierId: "s", amount: 100, allocations: [{ billId: "b1", amount: 100 }] };
+    const paymentTx = (match: unknown, claim: unknown) => ({
+      ...makeTx(),
+      supplierPayment: { create: jest.fn(async () => ({ id: "sp1", number: "SP/1" })) },
+      supplierBill: { findFirst: jest.fn(async () => ({ ...evidence, number: "SB/1", balance: "100", amountPaid: "0", total: "100" })), update: jest.fn(async () => ({})) },
+      threeWayMatch: { findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) => (where.supplierBillId === "b1" ? match : claim)) },
+    });
+
+    // Legacy APPROVED record, but the stored documents no longer satisfy the match.
+    const stale = paymentTx({ isMatched: true, status: "APPROVED", purchaseOrderId: "po", goodsReceipt: receipt, supplierBill: { ...evidence, items: [{ productId: "p1", quantity: "10", unitPrice: "99" }] } }, null);
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn(stale));
+    await expect(postSupplierPayment(payment)).rejects.toThrow("Bill belum lolos three-way match");
+    expect(stale.supplierBill.update).not.toHaveBeenCalled();
+
+    // Another bill already holds the only approved claim on this receipt.
+    const claimed = paymentTx({ isMatched: true, status: "APPROVED", purchaseOrderId: "po", goodsReceipt: receipt, supplierBill: evidence }, { id: "other-match" });
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn(claimed));
+    await expect(postSupplierPayment(payment)).rejects.toThrow("Bill belum lolos three-way match");
+    expect(claimed.supplierBill.update).not.toHaveBeenCalled();
+
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn(paymentTx({ isMatched: true, status: "APPROVED", purchaseOrderId: "po", goodsReceipt: receipt, supplierBill: evidence }, null)));
+    await expect(postSupplierPayment(payment)).resolves.toMatchObject({ id: "sp1" });
+  });
+
+  it("reviewThreeWayMatch rejects a receipt already matched to a different bill", async () => {
+    const gr = {
+      id: "gr", companyId: "c", status: "POSTED", purchaseOrderId: "po", supplierId: "s",
+      items: [{ productId: "p1", quantityReceived: "10", unitCost: "10" }],
+      purchaseOrder: { companyId: "c", id: "po", supplierId: "s", items: [{ productId: "p1", quantity: "10", unitPrice: "10" }] },
+    };
+    const bill = { id: "sb", companyId: "c", status: "OPEN", purchaseOrderId: "po", supplierId: "s", items: [{ productId: "p1", quantity: "10", unitPrice: "10" }] };
+    const reviewTx = {
+      ...makeTx(),
+      goodsReceipt: { findFirst: jest.fn(async () => gr) },
+      supplierBill: { findFirst: jest.fn(async () => bill) },
+      threeWayMatch: { create: jest.fn(async ({ data }) => ({ id: "m", ...data })), findFirst: jest.fn<Promise<{ goodsReceiptId: string } | null>, []>(async () => null) },
+    };
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn(reviewTx));
+    await expect(reviewThreeWayMatch({ companyId: "c", userId: "u", goodsReceiptId: "gr", supplierBillId: "sb" })).resolves.toMatchObject({ id: "m" });
+
+    reviewTx.threeWayMatch.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ goodsReceiptId: "gr" });
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn(reviewTx));
+    await expect(reviewThreeWayMatch({ companyId: "c", userId: "u", goodsReceiptId: "gr", supplierBillId: "sb" })).rejects.toThrow("Penerimaan sudah dicocokkan dengan tagihan lain");
+    expect(reviewTx.threeWayMatch.create).toHaveBeenCalledTimes(1);
+
+    reviewTx.threeWayMatch.findFirst.mockResolvedValueOnce({ goodsReceiptId: "other-gr" });
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn(reviewTx));
+    await expect(reviewThreeWayMatch({ companyId: "c", userId: "u", goodsReceiptId: "gr", supplierBillId: "sb" })).rejects.toThrow("Tagihan sudah terikat pada penerimaan lain");
+  });
+
+  it("createSupplierBill validates supplier, PO relationship, products and supplier invoice number", async () => {
+    const items = [{ productId: "p1", description: "Item", quantity: 1, unitPrice: 100 }];
+    const billTx = <T extends Record<string, unknown>>(over: T) => ({ ...makeTx(), purchaseOrder: { findFirst: jest.fn(async () => ({ id: "po", supplierId: "s", status: "APPROVED" })) }, ...over });
+    const input = { companyId: "c", userId: "u", supplierId: "s", purchaseOrderId: "po", supplierInvoiceNo: "INV-1", items };
+    const run = (tx: unknown) => prismaMock.$transaction.mockImplementationOnce(async (fn: (t: unknown) => unknown) => fn(tx));
+
+    run(billTx({ supplier: { findFirst: jest.fn(async () => null) } }));
+    await expect(createSupplierBill(input)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    run(billTx({ supplier: { findFirst: jest.fn(async () => ({ id: "s" })) }, purchaseOrder: { findFirst: jest.fn(async () => ({ id: "po", supplierId: "other", status: "APPROVED" })) } }));
+    await expect(createSupplierBill(input)).rejects.toThrow("PO bukan milik pemasok ini");
+    run(billTx({ purchaseOrder: { findFirst: jest.fn(async () => ({ id: "po", supplierId: "s", status: "DRAFT" })) } }));
+    await expect(createSupplierBill(input)).rejects.toThrow("PO tidak dapat ditagihkan");
+    run(billTx({ product: { count: jest.fn(async () => 0) } }));
+    await expect(createSupplierBill({ ...input, items: [{ ...items[0], productId: "foreign" }] })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const dup = billTx({ supplierBill: { create: jest.fn(), findFirst: jest.fn(async () => ({ id: "dup" })) } });
+    run(dup);
+    await expect(createSupplierBill(input)).rejects.toThrow("Nomor faktur pemasok sudah digunakan");
+    expect(dup.supplierBill.create).not.toHaveBeenCalled();
+    run(billTx({ supplierBill: { create: jest.fn(async () => ({ id: "b" })), findFirst: jest.fn(async () => null) } }));
+    await expect(createSupplierBill(input)).resolves.toMatchObject({ id: "b" });
+  });
+
+  it("createSupplierBill rounds line totals like the header", async () => {
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (t: unknown) => unknown) => fn({
+      ...makeTx(),
+      purchaseOrder: { findFirst: jest.fn(async () => ({ id: "po", supplierId: "s", status: "APPROVED" })) },
+      supplierBill: { create: jest.fn(async ({ data }) => ({ id: "b", ...data })), findFirst: jest.fn(async () => null) },
+    }));
+    const bill = await createSupplierBill({ companyId: "c", userId: "u", supplierId: "s", purchaseOrderId: "po", items: [{ productId: "p1", description: "H", quantity: 3, unitPrice: "33.335" }] });
+    expect(bill).toMatchObject({ subtotal: "100.01", taxAmount: "0.00", total: "100.01", balance: "100.01" });
+  });
+
+  it("postGoodsReceipt rejects a receipt that would exceed the remaining PO quantity", async () => {
+    const create = jest.fn();
+    const overTx = {
+      ...makeTx(),
+      goodsReceipt: { findUnique: jest.fn(async () => null), create },
+      purchaseOrder: { findFirst: jest.fn(async () => ({ id: "po", status: "PARTIALLY_RECEIVED", supplierId: "s", company: { allowNegativeStock: false }, items: [{ id: "poi", productId: "p1", quantity: "10", quantityReceived: "9.5", unitPrice: "10" }] })) },
+    };
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn(overTx));
+    await expect(postGoodsReceipt({ companyId: "c", userId: "u", purchaseOrderId: "po", warehouseId: "w", items: [{ productId: "p1", quantityReceived: 1 }] })).rejects.toThrow("Penerimaan melebihi sisa PO");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the supplier bill posting rule returns no journal", async () => {
+    const tx = {
+      ...makeTx(),
+      purchaseOrder: { findFirst: jest.fn(async () => ({ id: "po", supplierId: "s", status: "RECEIVED" })) },
+      supplierBill: { findFirst: jest.fn(async () => null), create: jest.fn(async () => ({ id: "b", number: "SB/1" })) },
+    };
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => fn(tx));
+    jest.mocked(postFromRule).mockResolvedValueOnce(null as never);
+    await expect(createSupplierBill({ companyId: "c", userId: "u", supplierId: "s", purchaseOrderId: "po", items: [{ description: "Fee", quantity: 1, unitPrice: 10 }] })).rejects.toThrow("Jurnal tagihan tidak terbentuk");
+  });
+
+  it("does not commit payment or bill changes if journal posting fails", async () => {
+    const committed: string[] = [];
+    const tx = {
+      ...makeTx(),
+      supplierPayment: { create: jest.fn() },
+      supplierBill: {
+        findFirst: jest.fn(async () => ({ id: "b", supplierId: "s", status: "OPEN", balance: "100", amountPaid: "0" })),
+        update: jest.fn(),
+      },
+    };
+    prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => {
+      const staged: string[] = [];
+      tx.supplierPayment.create.mockImplementationOnce(async () => {
+        staged.push("payment");
+        return { id: "sp", number: "SP/1" };
+      });
+      tx.supplierBill.update.mockImplementationOnce(async () => { staged.push("bill"); });
+      const result = await fn(tx);
+      committed.push(...staged);
+      return result;
+    });
+    jest.mocked(postFromRule).mockRejectedValueOnce(new Error("posting failure"));
+    await expect(postSupplierPayment({ companyId: "c", userId: "u", supplierId: "s", amount: 100, allocations: [{ billId: "b", amount: 100 }] })).rejects.toThrow("posting failure");
+    expect(tx.supplierPayment.create).toHaveBeenCalledTimes(1);
+    expect(tx.supplierBill.update).toHaveBeenCalledTimes(1);
+    expect(postFromRule).toHaveBeenCalledWith(tx, expect.objectContaining({ sourceEvent: "supplier_payment.post" }));
+    expect(committed).toEqual([]);
+  });
+
+  it("matches a partial delivery without requiring unrelated PO lines", () => {
+    expect(matchThreeWayLines(
+      [{ productId: "a", quantity: 10, unitPrice: 20 }, { productId: "b", quantity: 5, unitPrice: 30 }],
+      [{ productId: "a", quantityReceived: 3, unitCost: 20 }],
+      [{ productId: "a", quantity: 3, unitPrice: 20 }],
+    ).isMatched).toBe(true);
+  });
+
+  it("blocks sub-cent payment allocations before persistence", async () => {
+    await expect(postSupplierPayment({ companyId: "c", userId: "u", supplierId: "s", amount: "1.005", allocations: [{ billId: "a", amount: "0.005" }, { billId: "b", amount: 1 }] })).rejects.toMatchObject({ code: "VALIDATION" });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("matchThreeWayLines rejects degenerate all-zero lines", () => {
+    const po = [{ productId: "p1", quantity: "0", unitPrice: "0" }];
+    const gr = [{ productId: "p1", quantityReceived: "0", unitCost: "0" }];
+    const res = matchThreeWayLines(po, gr, [{ productId: "p1", quantity: "0", unitPrice: "0" }]);
+    expect(res.isMatched).toBe(false);
   });
 });

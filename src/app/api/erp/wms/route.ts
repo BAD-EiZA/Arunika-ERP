@@ -1,6 +1,8 @@
-import { requirePermission, requireTenant } from "@/lib/auth";
+import { requireView } from "@/lib/api-view";
+import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
+import { hasPermission } from "@/lib/permissions";
 import {
   createWarehouseBin,
   pickFromBin,
@@ -11,24 +13,34 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-    const ctx = await requireTenant();
+    const ctx = await requireView("wms");
+    const can = (permission: Parameters<typeof hasPermission>[1]) => hasPermission(ctx.permissions, permission);
+    // Bin balances embed a bin label (code only); products/warehouses are picker-only.
     const [bins, balances, warehouses, products] = await Promise.all([
-      prisma.warehouseBin.findMany({
-        where: { companyId: ctx.companyId },
-        orderBy: { code: "asc" },
-      }),
-      prisma.stockBinBalance.findMany({
-        where: { companyId: ctx.companyId },
-        include: { bin: true },
-        take: 100,
-      }),
-      prisma.warehouse.findMany({
-        where: { companyId: ctx.companyId, isActive: true },
-      }),
-      prisma.product.findMany({
-        where: { companyId: ctx.companyId, isArchived: false, type: "STOCK" },
-        take: 100,
-      }),
+      can("warehouse:view")
+        ? prisma.warehouseBin.findMany({
+            where: { companyId: ctx.companyId },
+            orderBy: { code: "asc" },
+          })
+        : [],
+      can("stock:view")
+        ? prisma.stockBinBalance.findMany({
+            where: { companyId: ctx.companyId },
+            include: { bin: { select: { code: true } } },
+            take: 100,
+          })
+        : [],
+      can("warehouse:view")
+        ? prisma.warehouse.findMany({
+            where: { companyId: ctx.companyId, isActive: true },
+          })
+        : [],
+      can("product:view")
+        ? prisma.product.findMany({
+            where: { companyId: ctx.companyId, isArchived: false, type: "STOCK" },
+            take: 100,
+          })
+        : [],
     ]);
 
     const productMap = new Map(products.map((p) => [p.id, p]));

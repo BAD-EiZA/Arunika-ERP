@@ -1,4 +1,5 @@
-import { requirePermission, requireTenant } from "@/lib/auth";
+import { requireView } from "@/lib/api-view";
+import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -11,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-    const ctx = await requireTenant();
+    const ctx = await requireView("pos");
     const [sessions, products, warehouses] = await Promise.all([
       prisma.posSession.findMany({
         where: { companyId: ctx.companyId },
@@ -66,6 +67,7 @@ export async function POST(req: Request) {
       closingCash?: string | number;
       paymentMethod?: string;
       paidAmount?: string | number;
+      requestId?: unknown;
       items?: Array<{
         productId: string;
         quantity: string | number;
@@ -92,6 +94,7 @@ export async function POST(req: Request) {
         warehouseId: String(body.warehouseId ?? ""),
         paymentMethod: body.paymentMethod,
         paidAmount: body.paidAmount,
+        requestId: body.requestId,
         items: body.items ?? [],
       });
       return {

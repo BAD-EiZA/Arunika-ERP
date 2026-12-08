@@ -2,6 +2,8 @@ import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
+  approvePurchaseReturn,
+  approveSalesReturn,
   createClaim,
   createPurchaseReturn,
   createSalesReturn,
@@ -86,11 +88,14 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       action?:
         | "sales_return"
+        | "approve_sales_return"
         | "post_sales_return"
         | "purchase_return"
+        | "approve_purchase_return"
         | "post_purchase_return"
         | "claim";
       id?: string;
+      salesInvoiceId?: string;
       customerId?: string;
       supplierId?: string;
       warehouseId?: string;
@@ -105,6 +110,18 @@ export async function POST(req: Request) {
         unitCost?: string | number;
       }>;
     };
+
+    if (body.action === "approve_sales_return") {
+      const ctx = await requirePermission("return:approve");
+      const doc = await approveSalesReturn({ companyId: ctx.companyId, id: String(body.id ?? "") });
+      return { salesReturn: { id: doc.id, status: doc.status } };
+    }
+
+    if (body.action === "approve_purchase_return") {
+      const ctx = await requirePermission("return:approve");
+      const doc = await approvePurchaseReturn({ companyId: ctx.companyId, id: String(body.id ?? "") });
+      return { purchaseReturn: { id: doc.id, status: doc.status } };
+    }
 
     if (body.action === "post_sales_return") {
       const ctx = await requirePermission("return:post");
@@ -162,6 +179,7 @@ export async function POST(req: Request) {
       companyId: ctx.companyId,
       userId: ctx.user.id,
       customerId: String(body.customerId ?? ""),
+      salesInvoiceId: body.salesInvoiceId,
       warehouseId: body.warehouseId,
       reason: body.reason,
       items: (body.items ?? []).map((i) => ({

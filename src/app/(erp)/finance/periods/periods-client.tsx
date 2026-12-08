@@ -100,6 +100,11 @@ export function PeriodsClient() {
                 <div className="mb-3">
                   {!year.isClosed ? (
                     <Button
+                      confirm={{
+                        title: "Tutup tahun buku?",
+                        description: "Saldo laba/rugi akan dipindahkan ke laba ditahan (retained earnings). Pastikan semua periode sudah final.",
+                        confirmLabel: "Ya, tutup tahun",
+                      }}
                       type="button"
                       variant="secondary"
                       disabled={mutation.isPending}
@@ -148,6 +153,12 @@ export function PeriodsClient() {
                           {p.status === "OPEN" ? (
                             <>
                               <Button
+                                confirm={{
+                                  title: "Tutup periode ini?",
+                                  description: "Setelah ditutup, transaksi baru tidak bisa diposting ke periode ini.",
+                                  confirmLabel: "Ya, tutup",
+                                  tone: "warning",
+                                }}
                                 type="button"
                                 variant="secondary"
                                 disabled={mutation.isPending}

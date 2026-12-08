@@ -1,6 +1,8 @@
-import { requirePermission, requireTenant } from "@/lib/auth";
+import { requireView } from "@/lib/api-view";
+import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
+import { hasPermission } from "@/lib/permissions";
 import {
   createRecurringInvoice,
   createRecurringJournal,
@@ -12,22 +14,30 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-    const ctx = await requireTenant();
+    const ctx = await requireView("finance/recurring");
+    const can = (permission: Parameters<typeof hasPermission>[1]) => hasPermission(ctx.permissions, permission);
+    // Each template list and the customer picker (id/name/code only) needs its own grant.
     const [journals, invoices, customers] = await Promise.all([
-      prisma.recurringJournal.findMany({
-        where: { companyId: ctx.companyId },
-        orderBy: { nextRunAt: "asc" },
-      }),
-      prisma.recurringInvoice.findMany({
-        where: { companyId: ctx.companyId },
-        include: { customer: true },
-        orderBy: { nextRunAt: "asc" },
-      }),
-      prisma.customer.findMany({
-        where: { companyId: ctx.companyId, isActive: true },
-        orderBy: { name: "asc" },
-        take: 200,
-      }),
+      can("journal:view")
+        ? prisma.recurringJournal.findMany({
+            where: { companyId: ctx.companyId },
+            orderBy: { nextRunAt: "asc" },
+          })
+        : [],
+      can("invoice:view")
+        ? prisma.recurringInvoice.findMany({
+            where: { companyId: ctx.companyId },
+            include: { customer: { select: { name: true } } },
+            orderBy: { nextRunAt: "asc" },
+          })
+        : [],
+      can("customer:view")
+        ? prisma.customer.findMany({
+            where: { companyId: ctx.companyId, isActive: true },
+            orderBy: { name: "asc" },
+            take: 200,
+          })
+        : [],
     ]);
     return {
       journals: journals.map((j) => ({

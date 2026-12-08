@@ -18,13 +18,47 @@ export type PdfDocInput = {
   totals?: Array<{ label: string; value: string }>;
 };
 
+// ─── PDF ────────────────────────────────────────────────
+// ponytail: Helvetica has no glyphs outside latin-1; non-latin descriptions silently mangle. Add an embedded unicode font when needed.
+
+const PAGE = { width: 595, height: 842, margin: 50, bottom: 60 };
+const LINE_H = 14;
+
+function wrap(text: string, font: { widthOfTextAtSize(t: string, s: number): number }, size: number, max: number): string[] {
+  const out: string[] = [];
+  let line = "";
+  for (const word of text.split(/\s+/)) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (font.widthOfTextAtSize(candidate, size) <= max) {
+      line = candidate;
+    } else {
+      if (line) out.push(line);
+      line = "";
+      for (const char of word) {
+        if (line && font.widthOfTextAtSize(line + char, size) > max) {
+          out.push(line);
+          line = "";
+        }
+        line += char;
+      }
+    }
+  }
+  if (line) out.push(line);
+  return out.length ? out : [""];
+}
+
 export async function buildSimplePdf(input: PdfDocInput): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  const page = doc.addPage([595, 842]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const { width, height } = page.getSize();
-  let y = height - 50;
+  let page = doc.addPage([PAGE.width, PAGE.height]);
+  let y = PAGE.height - 50;
+  const textWidthMax = PAGE.width - PAGE.margin * 2 - 120;
+
+  const newPage = () => {
+    page = doc.addPage([PAGE.width, PAGE.height]);
+    y = PAGE.height - 50;
+  };
 
   const draw = (
     text: string,
@@ -58,7 +92,7 @@ export async function buildSimplePdf(input: PdfDocInput): Promise<Uint8Array> {
   y -= 10;
   page.drawLine({
     start: { x: 50, y },
-    end: { x: width - 50, y },
+    end: { x: PAGE.width - 50, y },
     thickness: 1,
     color: rgb(0.7, 0.7, 0.7),
   });
@@ -71,24 +105,31 @@ export async function buildSimplePdf(input: PdfDocInput): Promise<Uint8Array> {
   y -= 14;
 
   for (const line of input.lines) {
-    if (y < 80) break;
-    draw(line.description || "-", 50);
+    const descLines = wrap(line.description || "-", font, 10, textWidthMax);
+    if (y - descLines.length * LINE_H < PAGE.bottom) newPage();
+    draw(descLines[0], 50);
     draw(line.qty, 300);
     draw(line.price, 360);
     draw(line.total, 460);
-    y -= 14;
+    y -= LINE_H;
+    for (const cont of descLines.slice(1)) {
+      if (y - LINE_H < PAGE.bottom) newPage();
+      draw(cont, 50);
+      y -= LINE_H;
+    }
   }
 
   y -= 10;
   page.drawLine({
     start: { x: 50, y },
-    end: { x: width - 50, y },
+    end: { x: PAGE.width - 50, y },
     thickness: 1,
     color: rgb(0.7, 0.7, 0.7),
   });
   y -= 18;
 
   for (const t of input.totals || []) {
+    if (y - LINE_H < PAGE.bottom) newPage();
     draw(`${t.label}: ${t.value}`, 360, 11, true);
     y -= 14;
   }

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import {
+  AppSwitch,
   Badge,
   Button,
   Card,
@@ -11,21 +12,17 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
 } from "@/components/ui";
 import { MutationError, QueryBoundary } from "@/components/query-state";
 import {
-  AppCheckbox,
-  AppDatePicker,
   AppFieldset,
   AppInputGroup,
   toast,
 } from "@/components/heroui-kit";
 import { useHrMutation, useHrQuery } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formToObject } from "@/lib/api-client";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
@@ -71,10 +68,7 @@ export function HrClient() {
   const mutation = useHrMutation();
   const data = query.data as HrData | undefined;
   const [formMode, setFormMode] = useState<FormMode>("none");
-  const employeesPage = useClientPage(data?.employees ?? [], 20);
-  const leavesPage = useClientPage(data?.leaves ?? [], 20);
-  const attendancePage = useClientPage(data?.attendance ?? [], 20);
-
+      
   const stats = useMemo(() => {
     const employees = data?.employees ?? [];
     const active = employees.filter((e) => e.isActive).length;
@@ -160,14 +154,15 @@ export function HrClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const form = e.currentTarget;
                     mutation.mutate(
                       {
                         action: "employee",
-                        ...formToObject(e.currentTarget),
+                        ...formToObject(form),
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                           toast.success("Karyawan disimpan");
                         },
@@ -198,9 +193,9 @@ export function HrClient() {
                     type="number"
                     defaultValue="0"
                   />
-                  <AppCheckbox name="isActive" defaultSelected>
-                    Aktif
-                  </AppCheckbox>
+                  <AppSwitch name="isActive" defaultSelected>
+                    Karyawan aktif
+                  </AppSwitch>
                   <div className="flex flex-wrap gap-2">
                     <Button type="submit" disabled={mutation.isPending}>
                       Simpan
@@ -223,14 +218,15 @@ export function HrClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const form = e.currentTarget;
                     mutation.mutate(
                       {
                         action: "attendance",
-                        ...formToObject(e.currentTarget),
+                        ...formToObject(form),
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                           toast.success("Absensi dicatat");
                         },
@@ -249,7 +245,9 @@ export function HrClient() {
                         ))}
                       </Select>
                     </Field>
-                    <AppDatePicker label="Tanggal" name="workDate" />
+                    <Field label="Tanggal">
+                      <Input name="workDate" type="date" required />
+                    </Field>
                     <Field label="Status">
                       <Select name="status" defaultValue="PRESENT">
                         <option value="PRESENT">Present</option>
@@ -284,14 +282,15 @@ export function HrClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const form = e.currentTarget;
                     mutation.mutate(
                       {
                         action: "leave",
-                        ...formToObject(e.currentTarget),
+                        ...formToObject(form),
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -325,7 +324,9 @@ export function HrClient() {
                       <Input
                         name="days"
                         type="number"
-                        step="0.5"
+                        min="0.01"
+                        step="0.01"
+                        required
                         defaultValue="1"
                       />
                     </Field>
@@ -346,8 +347,8 @@ export function HrClient() {
               </Card>
             ) : null}
 
-            <Card title={`Karyawan (${employeesPage.total})`}>
-              {employeesPage.total === 0 ? (
+            <Card title={`Karyawan (${(data?.employees ?? []).length})`}>
+              {(data?.employees ?? []).length === 0 ? (
                 <EmptyState
                   compact
                   icon={Users}
@@ -366,10 +367,10 @@ export function HrClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="hr-employees" exportFileName="hr-employees"
                     headers={["Kode", "Nama", "Posisi", "Gaji", "Status"]}
                   >
-                    {employeesPage.items.map((e) => (
+                    {(data?.employees ?? []).map((e) => (
                       <tr key={e.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {e.code}
@@ -387,20 +388,13 @@ export function HrClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={employeesPage.page}
-                    totalPages={employeesPage.totalPages}
-                    total={employeesPage.total}
-                    limit={employeesPage.limit}
-                    onPageChange={employeesPage.setPage}
-                  />
                 </>
               )}
             </Card>
 
             <div className="grid gap-4 xl:grid-cols-2">
-              <Card title={`Cuti (${leavesPage.total})`}>
-                {leavesPage.total === 0 ? (
+              <Card title={`Cuti (${(data?.leaves ?? []).length})`}>
+                {(data?.leaves ?? []).length === 0 ? (
                   <EmptyState
                     compact
                     icon={CalendarDays}
@@ -420,7 +414,7 @@ export function HrClient() {
                   />
                 ) : (
                   <>
-                    <Table
+                    <Table pageSize={20} searchable columnToggle storageKey="hr-leaves" exportFileName="hr-leaves"
                       headers={[
                         "Karyawan",
                         "Tipe",
@@ -429,7 +423,7 @@ export function HrClient() {
                         "Aksi",
                       ]}
                     >
-                      {leavesPage.items.map((l) => (
+                      {(data?.leaves ?? []).map((l) => (
                         <tr key={l.id}>
                           <td className="px-3 py-2">{l.employeeName}</td>
                           <td className="px-3 py-2">{l.leaveType}</td>
@@ -468,19 +462,12 @@ export function HrClient() {
                         </tr>
                       ))}
                     </Table>
-                    <PaginationBar
-                      page={leavesPage.page}
-                      totalPages={leavesPage.totalPages}
-                      total={leavesPage.total}
-                      limit={leavesPage.limit}
-                      onPageChange={leavesPage.setPage}
-                    />
                   </>
                 )}
               </Card>
 
-              <Card title={`Absensi terbaru (${attendancePage.total})`}>
-                {attendancePage.total === 0 ? (
+              <Card title={`Absensi terbaru (${(data?.attendance ?? []).length})`}>
+                {(data?.attendance ?? []).length === 0 ? (
                   <EmptyState
                     compact
                     icon={ClipboardList}
@@ -500,8 +487,8 @@ export function HrClient() {
                   />
                 ) : (
                   <>
-                    <Table headers={["Tanggal", "Karyawan", "Status"]}>
-                      {attendancePage.items.map((a) => (
+                    <Table pageSize={20} searchable columnToggle storageKey="hr-attendance" exportFileName="hr-attendance" headers={["Tanggal", "Karyawan", "Status"]}>
+                      {(data?.attendance ?? []).map((a) => (
                         <tr key={a.id}>
                           <td className="px-3 py-2">
                             {formatDateId(a.workDate)}
@@ -513,13 +500,6 @@ export function HrClient() {
                         </tr>
                       ))}
                     </Table>
-                    <PaginationBar
-                      page={attendancePage.page}
-                      totalPages={attendancePage.totalPages}
-                      total={attendancePage.total}
-                      limit={attendancePage.limit}
-                      onPageChange={attendancePage.setPage}
-                    />
                   </>
                 )}
               </Card>

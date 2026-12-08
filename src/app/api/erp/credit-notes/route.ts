@@ -1,17 +1,15 @@
-import { requirePermission, requireTenant } from "@/lib/auth";
+import { requireView } from "@/lib/api-view";
+import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
-import {
-  createCreditNoteFromReturn,
-  createCreditNoteManual,
-  createDebitNoteFromPurchaseReturn,
-} from "@/server/services/credit-notes";
+import { validationError } from "@/lib/errors";
+import { createCreditNoteFromReturn } from "@/server/services/credit-notes";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-    const ctx = await requireTenant();
+    const ctx = await requireView("credit-notes");
     const [creditNotes, debitNotes, salesReturns, purchaseReturns, customers] =
       await Promise.all([
         prisma.creditNote.findMany({
@@ -74,40 +72,18 @@ export async function POST(req: Request) {
     const body = (await req.json()) as {
       action?: "from_sales_return" | "manual" | "from_purchase_return";
       salesReturnId?: string;
-      purchaseReturnId?: string;
-      customerId?: string;
       reason?: string;
-      taxAmount?: string | number;
-      items?: Array<{
-        productId?: string;
-        description: string;
-        quantity: string | number;
-        unitPrice: string | number;
-      }>;
     };
 
+    // ponytail: re-enable these actions when subledger allocation is supported.
     if (body.action === "from_purchase_return") {
-      const ctx = await requirePermission("debit_note:create");
-      const note = await createDebitNoteFromPurchaseReturn({
-        companyId: ctx.companyId,
-        userId: ctx.user.id,
-        purchaseReturnId: String(body.purchaseReturnId ?? ""),
-        reason: body.reason,
-      });
-      return { debitNote: { id: note.id, number: note.number } };
+      await requirePermission("debit_note:create");
+      throw validationError("Debit note belum didukung tanpa alokasi tagihan pemasok");
     }
 
     if (body.action === "manual") {
-      const ctx = await requirePermission("credit_note:create");
-      const note = await createCreditNoteManual({
-        companyId: ctx.companyId,
-        userId: ctx.user.id,
-        customerId: String(body.customerId ?? ""),
-        reason: body.reason,
-        taxAmount: body.taxAmount,
-        items: body.items ?? [],
-      });
-      return { creditNote: { id: note.id, number: note.number } };
+      await requirePermission("credit_note:create");
+      throw validationError("Credit note manual belum didukung tanpa alokasi invoice");
     }
 
     const ctx = await requirePermission("credit_note:create");

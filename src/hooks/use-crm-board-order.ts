@@ -40,12 +40,13 @@ export function mergeStageOrder(
 }
 
 export function useCrmBoardOrder() {
-  const [order, setOrder] = useState<BoardOrder>({});
-  const [ready, setReady] = useState(false);
+  // localStorage = external store: init lazy + dengarkan perubahan tab lain.
+  const [order, setOrder] = useState<BoardOrder>(readStorage);
 
   useEffect(() => {
-    setOrder(readStorage());
-    setReady(true);
+    const onChange = () => setOrder(readStorage());
+    window.addEventListener("storage", onChange);
+    return () => window.removeEventListener("storage", onChange);
   }, []);
 
   const persist = useCallback((next: BoardOrder) => {
@@ -86,5 +87,5 @@ export function useCrmBoardOrder() {
     [],
   );
 
-  return { order, ready, placeOpp, syncStages, persist };
+  return { order, ready: true, placeOpp, syncStages, persist };
 }

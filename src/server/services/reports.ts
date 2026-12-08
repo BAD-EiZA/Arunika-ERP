@@ -15,7 +15,7 @@ function journalDateFilter(range?: DateRange) {
 
 export async function getTrialBalance(companyId: string, range?: DateRange) {
   const accounts = await prisma.account.findMany({
-    where: { companyId, isActive: true },
+    where: { companyId },
     orderBy: { code: "asc" },
   });
   const lines = await prisma.journalLine.findMany({

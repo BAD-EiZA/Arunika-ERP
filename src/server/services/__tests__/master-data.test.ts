@@ -1,9 +1,15 @@
 import {
+  archiveCustomer,
+  archiveProduct,
+  archiveSupplier,
   createCategory,
   createCustomer,
   createProduct,
   createSupplier,
   getProductOrThrow,
+  updateCustomer,
+  updateProduct,
+  updateSupplier,
 } from "@/server/services/master-data";
 
 const prismaMock = {
@@ -11,27 +17,44 @@ const prismaMock = {
     findUnique: jest.fn(),
     create: jest.fn(),
     findFirst: jest.fn(),
+    update: jest.fn(),
   },
-  customer: { create: jest.fn() },
-  supplier: { create: jest.fn() },
-  productCategory: { create: jest.fn() },
+  customer: { create: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+  supplier: { create: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+  productCategory: { create: jest.fn(), findFirst: jest.fn() },
 };
+
+const tx = {
+  supplier: {
+    findFirst: (...a: unknown[]) => prismaMock.supplier.findFirst(...a),
+    update: (...a: unknown[]) => prismaMock.supplier.update(...a),
+  },
+  auditLog: { create: jest.fn() },
+};
+
 
 jest.mock("@/lib/db", () => ({
   prisma: {
+    $transaction: (callback: (client: typeof tx) => unknown) => callback(tx),
     product: {
+      update: (...a: unknown[]) => prismaMock.product.update(...a),
       findUnique: (...a: unknown[]) => prismaMock.product.findUnique(...a),
       create: (...a: unknown[]) => prismaMock.product.create(...a),
       findFirst: (...a: unknown[]) => prismaMock.product.findFirst(...a),
     },
     customer: {
       create: (...a: unknown[]) => prismaMock.customer.create(...a),
+      findFirst: (...a: unknown[]) => prismaMock.customer.findFirst(...a),
+      update: (...a: unknown[]) => prismaMock.customer.update(...a),
     },
     supplier: {
       create: (...a: unknown[]) => prismaMock.supplier.create(...a),
+      findFirst: (...a: unknown[]) => prismaMock.supplier.findFirst(...a),
+      update: (...a: unknown[]) => prismaMock.supplier.update(...a),
     },
     productCategory: {
       create: (...a: unknown[]) => prismaMock.productCategory.create(...a),
+      findFirst: (...a: unknown[]) => prismaMock.productCategory.findFirst(...a),
     },
   },
 }));
@@ -188,5 +211,59 @@ describe("master-data", () => {
     );
     prismaMock.product.findFirst.mockResolvedValue({ id: "p1" });
     await expect(getProductOrThrow("c", "p1")).resolves.toEqual({ id: "p1" });
+  });
+});
+
+describe("master-data edit/archive", () => {
+  beforeEach(() => jest.resetAllMocks());
+
+  it.each([
+    ["product", archiveProduct], ["customer", archiveCustomer], ["supplier", archiveSupplier],
+  ] as const)("archives %s without deleting history; rejects another tenant", async (model, archive) => {
+    prismaMock[model].findFirst.mockResolvedValue(null);
+    await expect(archive("other", "1")).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(prismaMock[model].update).not.toHaveBeenCalled();
+    prismaMock[model].findFirst.mockResolvedValue({ id: "1" });
+    await archive("c", "1");
+    expect(prismaMock[model].findFirst).toHaveBeenLastCalledWith({ where: { id: "1", companyId: "c" } });
+    expect(prismaMock[model].update).toHaveBeenCalledWith(expect.objectContaining({ data: { isArchived: true, isActive: false } }));
+  });
+
+  it("validates product edits, prevents implicit unit conversion", async () => {
+    prismaMock.product.findFirst.mockResolvedValue({ id: "1", sku: "A", unitId: "u" });
+    await expect(updateProduct({ companyId: "c", id: "1", name: " " })).rejects.toMatchObject({ code: "VALIDATION" });
+    await expect(updateProduct({ companyId: "c", id: "1", salePrice: -1 })).rejects.toMatchObject({ code: "VALIDATION" });
+    await expect(updateProduct({ companyId: "c", id: "1", unitId: "box" })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(prismaMock.product.update).not.toHaveBeenCalled();
+    await updateProduct({ companyId: "c", id: "1", name: " New ", salePrice: 0 });
+    expect(prismaMock.product.update).toHaveBeenCalledWith(expect.objectContaining({ data: { name: "New", salePrice: "0" } }));
+    prismaMock.product.findUnique.mockResolvedValue({ id: "duplicate" });
+    await expect(updateProduct({ companyId: "c", id: "1", sku: "B" })).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("preserves zero credit, rejects invalid payment terms", async () => {
+    prismaMock.customer.findFirst.mockResolvedValue({ id: "1" });
+    await expect(updateCustomer({ companyId: "c", id: "1", paymentTermDays: 1.5 })).rejects.toMatchObject({ code: "VALIDATION" });
+    await updateCustomer({ companyId: "c", id: "1", creditLimit: 0 });
+    expect(prismaMock.customer.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ creditLimit: "0" }) }));
+  });
+
+  it("records bank clearing with note; audit failure aborts transaction", async () => {
+    prismaMock.supplier.findFirst.mockResolvedValue({ id: "1", bankAccount: "123", bankName: "Bank" });
+    prismaMock.supplier.update.mockResolvedValue({ id: "1", bankAccount: null, bankName: "Bank" });
+    await updateSupplier({ companyId: "c", id: "1", bankAccount: null, auditNote: " Closed " });
+    expect(tx.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      action: "SUPPLIER_BANK_CHANGE", beforeData: { bankAccount: "123", bankName: "Bank" },
+      afterData: { bankAccount: null, bankName: "Bank" }, metadata: { note: "Closed" },
+    }) });
+    tx.auditLog.create.mockRejectedValue(new Error("audit unavailable"));
+    await expect(updateSupplier({ companyId: "c", id: "1", bankAccount: null, auditNote: "Closed" })).rejects.toThrow("audit unavailable");
+  });
+
+  it("requires note only for actual bank change", async () => {
+    prismaMock.supplier.findFirst.mockResolvedValue({ id: "1", bankAccount: "123", bankName: "Bank" });
+    prismaMock.supplier.update.mockResolvedValue({ id: "1", bankAccount: "123", bankName: "Bank" });
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+    await expect(updateSupplier({ companyId: "c", id: "1", bankAccount: null })).rejects.toMatchObject({ code: "VALIDATION" });
   });
 });

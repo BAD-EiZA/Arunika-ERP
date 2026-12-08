@@ -1,4 +1,5 @@
-import { requirePermission, requireTenant } from "@/lib/auth";
+import { requireView } from "@/lib/api-view";
+import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-    const ctx = await requireTenant();
+    const ctx = await requireView("purchase-requests");
     const [requests, products, branches] = await Promise.all([
       prisma.purchaseRequest.findMany({
         where: { companyId: ctx.companyId },

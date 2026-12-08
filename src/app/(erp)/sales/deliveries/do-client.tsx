@@ -7,11 +7,11 @@ import {
   Card,
   EmptyState,
   Field,
+  FilterChips,
   FormGrid,
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -21,10 +21,8 @@ import {
   useDeliveriesQuery,
   usePostDeliveryMutation,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formatDateId } from "@/lib/dates";
 import { qty } from "@/lib/money";
-import { cn } from "@/lib/cn";
 import {
   ClipboardList,
   PackageCheck,
@@ -35,49 +33,6 @@ import {
 } from "lucide-react";
 
 type DoFilter = "ALL" | "INVOICED" | "OPEN";
-
-function FilterChips<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  options: Array<{ id: T; label: string; count?: number }>;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((o) => {
-        const active = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onChange(o.id)}
-            className={cn(
-              "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-              active
-                ? "border-[#0F4C75] bg-[#0F4C75] text-white"
-                : "border-border/70 bg-white text-muted hover:border-[#0F4C75]/30 hover:text-[#0F4C75]",
-            )}
-          >
-            {o.label}
-            {typeof o.count === "number" ? (
-              <span
-                className={cn(
-                  "ml-1.5 tabular-nums",
-                  active ? "text-white/80" : "text-muted",
-                )}
-              >
-                {o.count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 export function DeliveriesClient() {
   const query = useDeliveriesQuery();
@@ -116,8 +71,7 @@ export function DeliveriesClient() {
     });
   }, [deliveries, filter]);
 
-  const deliveriesPage = useClientPage(filtered, 20);
-
+  
   return (
     <ListPageShell>
       <PageHeader
@@ -329,7 +283,6 @@ export function DeliveriesClient() {
                   value={filter}
                   onChange={(v) => {
                     setFilter(v);
-                    deliveriesPage.setPage(1);
                   }}
                   options={[
                     {
@@ -351,7 +304,7 @@ export function DeliveriesClient() {
                 />
               </div>
 
-              {deliveriesPage.total === 0 ? (
+              {filtered.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Truck}
@@ -381,7 +334,7 @@ export function DeliveriesClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="deliveries-deliveries" exportFileName="deliveries-deliveries"
                     headers={[
                       "Nomor",
                       "Pelanggan",
@@ -391,7 +344,7 @@ export function DeliveriesClient() {
                       "Item",
                     ]}
                   >
-                    {deliveriesPage.items.map((d) => (
+                    {filtered.map((d) => (
                       <tr key={d.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {d.number}
@@ -416,13 +369,6 @@ export function DeliveriesClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={deliveriesPage.page}
-                    totalPages={deliveriesPage.totalPages}
-                    total={deliveriesPage.total}
-                    limit={deliveriesPage.limit}
-                    onPageChange={deliveriesPage.setPage}
-                  />
                 </>
               )}
             </Card>

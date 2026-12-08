@@ -6,13 +6,13 @@ import {
   StatCard,
   Table,
 } from "@/components/ui";
-import { requireTenant } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
 import { formatDateTimeId } from "@/lib/dates";
 import { prisma } from "@/lib/db";
 import { ScrollText } from "lucide-react";
 
 export default async function AuditPage() {
-  const ctx = await requireTenant();
+  const ctx = await requirePermission("audit:view");
   const logs = await prisma.auditLog.findMany({
     where: { companyId: ctx.companyId },
     include: { user: true },

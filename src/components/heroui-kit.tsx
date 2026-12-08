@@ -10,6 +10,7 @@ import {
   Checkbox,
   ComboBox,
   Dropdown,
+  Fieldset,
   Input,
   InputGroup,
   Label,
@@ -22,6 +23,7 @@ import {
   toast,
 } from "@heroui/react";
 import { cn } from "@/lib/cn";
+import { DateInput } from "@/components/ui-advanced";
 
 export { toast, Toast };
 
@@ -320,7 +322,7 @@ export function AppComboBox({
   );
 }
 
-/** Date field (native type=date via TextField+Input — Calendar compound optional later). */
+/** Date picker (HeroUI DatePicker + Calendar), submits YYYY-MM-DD via name. */
 export function AppDatePicker({
   label,
   name,
@@ -331,10 +333,10 @@ export function AppDatePicker({
   defaultValue?: string;
 }) {
   return (
-    <TextField name={name} type="date" defaultValue={defaultValue} className="w-full">
+    <div className="w-full space-y-1.5">
       {label ? <Label>{label}</Label> : null}
-      <Input type="date" fullWidth />
-    </TextField>
+      <DateInput name={name} defaultValue={defaultValue} aria-label={label ?? name} />
+    </div>
   );
 }
 
@@ -348,10 +350,10 @@ export function AppFieldset({
   className?: string;
 }) {
   return (
-    <fieldset className={cn("rounded-lg border border-border p-3", className)}>
-      <legend className="px-1 text-sm font-semibold">{legend}</legend>
+    <Fieldset className={cn("rounded-xl border border-border p-4", className)}>
+      <Fieldset.Legend className="px-1 text-[13px] font-semibold">{legend}</Fieldset.Legend>
       <div className="mt-2 space-y-3">{children}</div>
-    </fieldset>
+    </Fieldset>
   );
 }
 

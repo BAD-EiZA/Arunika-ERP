@@ -9,15 +9,13 @@ import {
   EmptyState,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   StatCard,
   Table,
 } from "@/components/ui";
 import { MutationError, QueryBoundary } from "@/components/query-state";
-import { useClientPage } from "@/hooks/use-client-page";
 import { apiGet, apiPost } from "@/lib/api-client";
 import { formatDateTimeId } from "@/lib/dates";
-import { Bell, Mail, Send } from "lucide-react";
+import { Bell, CheckCheck, Mail, Send } from "lucide-react";
 
 type NotifData = {
   notifications: Array<{
@@ -46,8 +44,7 @@ export function NotificationsClient() {
 
   const data = query.data;
   const notifications = data?.notifications ?? [];
-  const page = useClientPage(notifications, 20);
-
+  
   const stats = useMemo(() => {
     const unread = notifications.filter((n) => !n.readAt).length;
     return {
@@ -100,8 +97,8 @@ export function NotificationsClient() {
             <StatCard label="Dibaca" value={stats.read} />
           </div>
 
-          <Card title={`Kotak masuk (${page.total})`}>
-            {page.total === 0 ? (
+          <Card title={`Kotak masuk (${notifications.length})`}>
+            {notifications.length === 0 ? (
               <EmptyState
                 icon={Bell}
                 title="Belum ada notifikasi"
@@ -119,13 +116,34 @@ export function NotificationsClient() {
               />
             ) : (
               <>
-                <Table
+                <Table pageSize={20} searchable columnToggle storageKey="notifications-page" exportFileName="notifications-page"
                   headers={["Waktu", "Judul", "Pesan", "Status", "Aksi"]}
+                  selectable
+                  bulkActions={(ids, clear) => (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={mutation.isPending}
+                      onClick={async () => {
+                        await Promise.all(
+                          ids.map((id) =>
+                            apiPost("/api/erp/notifications", { action: "read", id }),
+                          ),
+                        );
+                        await qc.invalidateQueries({ queryKey: ["notifications"] });
+                        clear();
+                      }}
+                    >
+                      <CheckCheck className="mr-1.5 size-4" />
+                      Tandai dibaca
+                    </Button>
+                  )}
                 >
-                  {page.items.map((n) => (
+                  {notifications.map((n) => (
                     <tr
                       key={n.id}
-                      className={!n.readAt ? "bg-amber-50/40" : undefined}
+                      className={!n.readAt ? "bg-[#3282B8]/[0.04]" : undefined}
                     >
                       <td className="px-3 py-2 text-xs text-muted">
                         {formatDateTimeId(n.createdAt)}
@@ -160,13 +178,6 @@ export function NotificationsClient() {
                     </tr>
                   ))}
                 </Table>
-                <PaginationBar
-                  page={page.page}
-                  totalPages={page.totalPages}
-                  total={page.total}
-                  limit={page.limit}
-                  onPageChange={page.setPage}
-                />
               </>
             )}
           </Card>

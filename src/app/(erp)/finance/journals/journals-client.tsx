@@ -8,11 +8,11 @@ import {
   Card,
   EmptyState,
   Field,
+  FilterChips,
   FormGrid,
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -22,10 +22,8 @@ import {
   useFinanceJournalMutation,
   useFinanceJournalsQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
-import { cn } from "@/lib/cn";
 import {
   BookOpen,
   CheckCircle2,
@@ -88,49 +86,6 @@ const emptyLines = (accountCode = "6100"): DraftLine[] => [
   },
 ];
 
-function FilterChips<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  options: Array<{ id: T; label: string; count?: number }>;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((o) => {
-        const active = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onChange(o.id)}
-            className={cn(
-              "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-              active
-                ? "border-[#0F4C75] bg-[#0F4C75] text-white"
-                : "border-border/70 bg-white text-muted hover:border-[#0F4C75]/30 hover:text-[#0F4C75]",
-            )}
-          >
-            {o.label}
-            {typeof o.count === "number" ? (
-              <span
-                className={cn(
-                  "ml-1.5 tabular-nums",
-                  active ? "text-white/80" : "text-muted",
-                )}
-              >
-                {o.count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 export function JournalsClient() {
   const query = useFinanceJournalsQuery();
   const mutation = useFinanceJournalMutation();
@@ -166,8 +121,7 @@ export function JournalsClient() {
     });
   }, [journals, filter]);
 
-  const journalsPage = useClientPage(filtered, 20);
-
+  
   function payloadLines() {
     return lines
       .map((l) => ({
@@ -485,7 +439,6 @@ export function JournalsClient() {
                   value={filter}
                   onChange={(v) => {
                     setFilter(v);
-                    journalsPage.setPage(1);
                   }}
                   options={[
                     {
@@ -508,7 +461,7 @@ export function JournalsClient() {
                 />
               </div>
 
-              {journalsPage.total === 0 ? (
+              {filtered.length === 0 ? (
                 <EmptyState
                   compact
                   icon={BookOpen}
@@ -537,7 +490,7 @@ export function JournalsClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="journals-journals" exportFileName="journals-journals"
                     headers={[
                       "Nomor",
                       "Tanggal",
@@ -549,7 +502,7 @@ export function JournalsClient() {
                       "Aksi",
                     ]}
                   >
-                    {journalsPage.items.map((j) => (
+                    {filtered.map((j) => (
                       <tr key={j.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {j.number}
@@ -589,6 +542,12 @@ export function JournalsClient() {
                             </Link>
                             {j.status === "DRAFT" ? (
                               <Button
+                                confirm={{
+                                  title: "Posting jurnal ini?",
+                                  description: "Jurnal yang sudah diposting masuk ke buku besar dan tidak bisa diedit lagi. Koreksi hanya bisa lewat reverse.",
+                                  confirmLabel: "Ya, posting",
+                                  tone: "accent",
+                                }}
                                 type="button"
                                 variant="secondary"
                                 disabled={mutation.isPending}
@@ -604,6 +563,11 @@ export function JournalsClient() {
                             ) : null}
                             {j.status === "POSTED" ? (
                               <Button
+                                confirm={{
+                                  title: "Reverse jurnal ini?",
+                                  description: "Sistem akan membuat jurnal pembalik dengan nilai berlawanan. Tindakan ini tidak bisa dibatalkan.",
+                                  confirmLabel: "Ya, reverse",
+                                }}
                                 type="button"
                                 variant="secondary"
                                 disabled={mutation.isPending}
@@ -622,13 +586,6 @@ export function JournalsClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={journalsPage.page}
-                    totalPages={journalsPage.totalPages}
-                    total={journalsPage.total}
-                    limit={journalsPage.limit}
-                    onPageChange={journalsPage.setPage}
-                  />
                 </>
               )}
             </Card>

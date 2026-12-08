@@ -96,6 +96,19 @@ Roles baru: Production Planner/Supervisor, HR Manager/Admin, Payroll Admin, Proj
 Hooks: `src/hooks/use-erp-queries.ts`  
 Keys: `src/lib/query-keys.ts`
 
+## Testing & Coverage
+
+Unit test (jest + ts-jest) hanya mencakup logika murni: `src/lib/**` dan `src/server/services/**` yang berdiri sendiri. 22 suite, 152 test.
+
+Baseline coverage saat ini: statements 64.73%, branches 47.14%, functions 67.46%, lines 65.85%. Threshold di `jest.config.ts` diset sedikit di bawah baseline (62/45/65/63) sebagai guard anti-regresi — bukan target kualitas.
+
+**Eksklusi (di `collectCoverageFrom`)** — file DB-heavy/eksternal-deps yang belum bisa diuji unit:
+- `src/lib/db.ts`, `auth.ts`, `audit.ts`, `cloudinary.ts`, `api-client.ts`, `api-route.ts`, `query-keys.ts`, `pdf.ts`
+- Services: `manufacturing`, `mrp`, `mrp-convert`, `ai`, `credit-notes`, `crm`, `import-csv`, `notifications`, `portal`, `pos`, `reports`, `wms`
+- **Flag**: `hr`, `payroll`, `returns`, `projects` sudah punya test baru, tapi masih terekstusi; hapus eksklusinya setelah coverage finalnya dikoordinasikan.
+
+Belum teruji: API routes, server actions, komponen UI, halaman, alur end-to-end. Klaim "100% coverage" tidak berlaku.
+
 ## Catatan
 
 - Transaksi posted immutable; stok lewat `StockMovement` saja.

@@ -8,6 +8,7 @@ import {
   createProjectTask,
   getProjectProfitability,
   submitTimesheet,
+  updateProjectTask,
 } from "@/server/services/projects";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +50,7 @@ export async function GET() {
           name: t.name,
           plannedHours: t.plannedHours.toString(),
           actualHours: t.actualHours.toString(),
+          status: t.status,
         })),
         timesheets: p.timesheets.map((t) => ({
           id: t.id,
@@ -74,6 +76,8 @@ export async function POST(req: Request) {
       action?:
         | "create"
         | "task"
+        | "update_task"
+        | "close_task"
         | "timesheet"
         | "approve_timesheet"
         | "expense"
@@ -93,6 +97,8 @@ export async function POST(req: Request) {
       description?: string;
       amount?: string | number;
       plannedHours?: string | number;
+      dueDate?: string;
+      status?: "OPEN" | "CLOSED";
     };
 
     if (body.action === "task") {
@@ -107,9 +113,23 @@ export async function POST(req: Request) {
       return { task: { id: task.id, code: task.code } };
     }
 
+    if (body.action === "update_task" || body.action === "close_task") {
+      const ctx = await requirePermission("project:manage");
+      const task = await updateProjectTask({
+        companyId: ctx.companyId,
+        taskId: String(body.taskId ?? body.id ?? ""),
+        name: body.name,
+        plannedHours: body.plannedHours,
+        dueDate: body.dueDate ? new Date(body.dueDate) : undefined,
+        status: body.action === "close_task" ? "CLOSED" : body.status,
+      });
+      return { task: { id: task.id, status: task.status } };
+    }
+
     if (body.action === "timesheet") {
       const ctx = await requirePermission("timesheet:view");
       const ts = await submitTimesheet({
+        companyId: ctx.companyId,
         projectId: String(body.projectId ?? ""),
         taskId: body.taskId || undefined,
         employeeId: body.employeeId || undefined,

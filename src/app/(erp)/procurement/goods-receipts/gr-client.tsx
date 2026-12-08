@@ -11,7 +11,6 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -21,7 +20,6 @@ import {
   useGoodsReceiptsQuery,
   usePostGoodsReceiptMutation,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formatDateId } from "@/lib/dates";
 import { qty } from "@/lib/money";
 import {
@@ -59,8 +57,7 @@ export function GoodsReceiptsClient() {
     };
   }, [openPos, receipts]);
 
-  const receiptsPage = useClientPage(receipts, 20);
-
+  
   return (
     <ListPageShell>
       <PageHeader
@@ -266,8 +263,8 @@ export function GoodsReceiptsClient() {
               </Card>
             ) : null}
 
-            <Card title={`Riwayat GR (${receiptsPage.total})`}>
-              {receiptsPage.total === 0 ? (
+            <Card title={`Riwayat GR (${receipts.length})`}>
+              {receipts.length === 0 ? (
                 <EmptyState
                   compact
                   icon={PackageCheck}
@@ -291,7 +288,7 @@ export function GoodsReceiptsClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="goods-receipts-receipts" exportFileName="goods-receipts-receipts"
                     headers={[
                       "Nomor",
                       "Pemasok",
@@ -300,7 +297,7 @@ export function GoodsReceiptsClient() {
                       "Item",
                     ]}
                   >
-                    {receiptsPage.items.map((gr) => (
+                    {receipts.map((gr) => (
                       <tr key={gr.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {gr.number}
@@ -320,13 +317,6 @@ export function GoodsReceiptsClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={receiptsPage.page}
-                    totalPages={receiptsPage.totalPages}
-                    total={receiptsPage.total}
-                    limit={receiptsPage.limit}
-                    onPageChange={receiptsPage.setPage}
-                  />
                 </>
               )}
             </Card>

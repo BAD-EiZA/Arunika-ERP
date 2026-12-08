@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@/generated/prisma/client";
 import { writeAudit } from "@/lib/audit";
 import { nextDocumentNumber } from "@/lib/document-number";
 import { conflict, notFound, validationError } from "@/lib/errors";
@@ -11,6 +12,7 @@ import {
   toPrismaDecimal,
   toPrismaMoney,
 } from "@/lib/money";
+import { assertApprovalRole } from "@/server/services/approvals";
 import { postFromRule } from "@/server/services/accounting";
 import { postStockMovement } from "@/server/services/inventory";
 import { notifyUser } from "@/server/services/notifications";
@@ -23,6 +25,35 @@ type LineInput = {
   taxAmount?: number | string;
   description?: string;
 };
+
+// Shared lock prevents concurrent receipt/match/payment writes from using stale balances.
+// NO KEY UPDATE does not block unrelated foreign keys referencing the tenant.
+async function lockProcurement(tx: Prisma.TransactionClient, companyId: string) {
+  await tx.$queryRaw`SELECT id FROM "Company" WHERE id = ${companyId} FOR NO KEY UPDATE`;
+}
+
+async function requireSupplier(tx: Prisma.TransactionClient, companyId: string, id: string) {
+  if (!await tx.supplier.findFirst({ where: { id, companyId }, select: { id: true } })) {
+    throw notFound("Pemasok tidak ditemukan");
+  }
+}
+
+async function requireProducts(tx: Prisma.TransactionClient, companyId: string, ids: string[]) {
+  const productIds = [...new Set(ids)];
+  if (productIds.length && await tx.product.count({ where: { companyId, id: { in: productIds } } }) !== productIds.length) {
+    throw notFound("Produk tidak ditemukan");
+  }
+}
+
+function procurementDecimal(value: number | string, label: string) {
+  if ((typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && value.trim())) {
+    try {
+      const result = money(value);
+      if (result.isFinite()) return result;
+    } catch { /* Invalid decimal. */ }
+  }
+  throw validationError(`${label} tidak valid`);
+}
 
 function calcHeader(items: ReturnType<typeof mapItems>) {
   const subtotal = sumMoney(items.map((i) => qty(i.quantity).mul(money(i.unitPrice))));
@@ -65,11 +96,11 @@ export async function createPurchaseOrder(input: {
   warehouseId?: string;
   notes?: string;
   items: LineInput[];
-}) {
+}, transaction?: Prisma.TransactionClient) {
   const items = mapItems(input.items);
   const header = calcHeader(items);
 
-  return prisma.$transaction(async (tx) => {
+  const create = async (tx: Prisma.TransactionClient) => {
     const number = await nextDocumentNumber(tx, input.companyId, "PO", input.branchId);
     const po = await tx.purchaseOrder.create({
       data: {
@@ -95,7 +126,8 @@ export async function createPurchaseOrder(input: {
       entityNumber: po.number,
     });
     return po;
-  });
+  };
+  return transaction ? create(transaction) : prisma.$transaction(create);
 }
 
 export async function submitPurchaseOrder(companyId: string, userId: string, id: string) {
@@ -155,11 +187,17 @@ export async function postGoodsReceipt(input: {
   idempotencyKey?: string;
 }) {
   return prisma.$transaction(async (tx) => {
+    await lockProcurement(tx, input.companyId);
     const key = input.idempotencyKey ?? newIdempotencyKey("gr");
     const existing = await tx.goodsReceipt.findUnique({
       where: { companyId_idempotencyKey: { companyId: input.companyId, idempotencyKey: key } },
     });
-    if (existing) return existing;
+    if (existing) {
+      if (existing.purchaseOrderId !== input.purchaseOrderId || existing.warehouseId !== input.warehouseId) {
+        throw conflict("Kunci penerimaan sudah digunakan");
+      }
+      return existing;
+    }
 
     const po = await tx.purchaseOrder.findFirst({
       where: { id: input.purchaseOrderId, companyId: input.companyId },
@@ -171,12 +209,25 @@ export async function postGoodsReceipt(input: {
     }
 
     if (!input.items.length) throw validationError("Minimal 1 item diterima");
-    const number = await nextDocumentNumber(tx, input.companyId, "GR");
+    if (new Set(input.items.map((i) => i.productId)).size !== input.items.length) {
+      throw validationError("Produk penerimaan duplikat");
+    }
+
+    if (!await tx.warehouse.findFirst({ where: { id: input.warehouseId, companyId: input.companyId }, select: { id: true } })) {
+      throw notFound("Gudang tidak ditemukan");
+    }
+    if (po.warehouseId && po.warehouseId !== input.warehouseId) throw conflict("Gudang penerimaan berbeda dari PO");
+    await requireSupplier(tx, input.companyId, po.supplierId);
+    await requireProducts(tx, input.companyId, input.items.map((i) => i.productId));
     const grItems = input.items.map((item) => {
-      const poItem = po.items.find((i) => i.productId === item.productId);
-      if (!poItem) throw validationError("Produk tidak ada di PO");
-      const received = qty(item.quantityReceived);
-      if (received.lte(0)) throw validationError("Qty diterima harus > 0");
+      const poLines = po.items.filter((i) => i.productId === item.productId);
+      if (!poLines.length) throw validationError("Produk tidak ada di PO");
+      if (poLines.length > 1) throw conflict("Produk duplikat pada PO");
+      const poItem = poLines[0];
+      const received = procurementDecimal(item.quantityReceived, "Qty diterima");
+      if (received.lte(0) || received.decimalPlaces() > 4) throw validationError("Qty diterima harus > 0 dan maksimal 4 desimal");
+      const unitCost = procurementDecimal(item.unitCost ?? poItem.unitPrice.toString(), "Harga penerimaan");
+      if (unitCost.lt(0) || unitCost.decimalPlaces() > 4) throw validationError("Harga penerimaan harus >= 0 dan maksimal 4 desimal");
       const remaining = qty(poItem.quantity).minus(qty(poItem.quantityReceived));
       if (received.gt(remaining)) {
         throw conflict(`Penerimaan melebihi sisa PO untuk produk`);
@@ -185,10 +236,11 @@ export async function postGoodsReceipt(input: {
         productId: item.productId,
         quantityOrdered: poItem.quantity,
         quantityReceived: toPrismaDecimal(received),
-        unitCost: toPrismaMoney(money(item.unitCost ?? poItem.unitPrice)),
+        unitCost: toPrismaDecimal(unitCost),
       };
     });
 
+    const number = await nextDocumentNumber(tx, input.companyId, "GR");
     const gr = await tx.goodsReceipt.create({
       data: {
         companyId: input.companyId,
@@ -249,7 +301,7 @@ export async function postGoodsReceipt(input: {
     });
 
     const amount = sumMoney(gr.items.map((i) => qty(i.quantityReceived).mul(money(i.unitCost))));
-    await postFromRule(tx, {
+    const journal = await postFromRule(tx, {
       companyId: input.companyId,
       sourceEvent: "goods_receipt.post",
       sourceDocType: "GoodsReceipt",
@@ -260,24 +312,25 @@ export async function postGoodsReceipt(input: {
       postedById: input.userId,
     });
 
-    await writeAudit({
+    if (!journal) throw conflict("Jurnal penerimaan tidak terbentuk");
+    await tx.auditLog.create({ data: {
       companyId: input.companyId,
       userId: input.userId,
       action: "goods_receipt.post",
       entityType: "GoodsReceipt",
       entityId: gr.id,
       entityNumber: gr.number,
-    });
+    } });
 
     return gr;
-  }, { maxWait: 15000, timeout: 60000 });
+  }, { isolationLevel: "ReadCommitted", maxWait: 15000, timeout: 60000 });
 }
 
 export async function createSupplierBill(input: {
   companyId: string;
   userId: string;
   supplierId: string;
-  purchaseOrderId?: string;
+  purchaseOrderId: string;
   supplierInvoiceNo?: string;
   dueDate?: Date;
   items: Array<{
@@ -288,31 +341,52 @@ export async function createSupplierBill(input: {
     taxAmount?: number | string;
   }>;
 }) {
+  // Non-PO invoices need a separate expense/asset posting rule, not GRNI.
+  const purchaseOrderId = typeof input.purchaseOrderId === "string" ? input.purchaseOrderId.trim() : "";
+  if (!purchaseOrderId) throw validationError("Tagihan tanpa PO belum didukung");
   if (!input.items.length) throw validationError("Minimal 1 item");
   const lines = input.items.map((i) => {
-    const total = lineTotal(i.quantity, i.unitPrice, 0, i.taxAmount ?? 0);
+    const quantity = procurementDecimal(i.quantity, "Kuantitas tagihan");
+    const unitPrice = procurementDecimal(i.unitPrice, "Harga tagihan");
+    const taxAmount = procurementDecimal(i.taxAmount ?? 0, "Pajak tagihan");
+    if (quantity.lte(0) || quantity.decimalPlaces() > 4 || unitPrice.lt(0) || unitPrice.decimalPlaces() > 4 ||
+        taxAmount.lt(0) || taxAmount.decimalPlaces() > 2) throw validationError("Nilai baris tagihan tidak valid");
+    const lineSubtotal = money(toPrismaMoney(quantity.mul(unitPrice)));
     return {
       productId: i.productId,
       description: i.description,
-      quantity: toPrismaDecimal(qty(i.quantity)),
-      unitPrice: toPrismaMoney(money(i.unitPrice)),
-      taxAmount: toPrismaMoney(money(i.taxAmount ?? 0)),
-      total: toPrismaMoney(total),
+      quantity: toPrismaDecimal(quantity),
+      unitPrice: toPrismaDecimal(unitPrice),
+      taxAmount: toPrismaMoney(taxAmount),
+      total: toPrismaMoney(lineSubtotal.plus(taxAmount)),
     };
   });
-  const subtotal = sumMoney(lines.map((l) => qty(l.quantity).mul(money(l.unitPrice))));
+  const subtotal = sumMoney(lines.map((l) => money(l.total).minus(l.taxAmount)));
   const taxAmount = sumMoney(lines.map((l) => l.taxAmount));
   const total = subtotal.plus(taxAmount);
 
+  if (!total.gt(0)) throw validationError("Total tagihan harus > 0");
+  const supplierInvoiceNo = input.supplierInvoiceNo?.trim() || undefined;
   return prisma.$transaction(async (tx) => {
+    await lockProcurement(tx, input.companyId);
+    await requireSupplier(tx, input.companyId, input.supplierId);
+    await requireProducts(tx, input.companyId, lines.flatMap((line) => line.productId == null ? [] : [line.productId]));
+    const po = await tx.purchaseOrder.findFirst({ where: { id: purchaseOrderId, companyId: input.companyId }, select: { supplierId: true, status: true } });
+    if (!po) throw notFound("PO tidak ditemukan");
+    if (po.supplierId !== input.supplierId) throw conflict("PO bukan milik pemasok ini");
+    if (!["APPROVED", "SENT", "PARTIALLY_RECEIVED", "RECEIVED", "CLOSED"].includes(po.status)) throw conflict("PO tidak dapat ditagihkan");
+    if (supplierInvoiceNo && await tx.supplierBill.findFirst({ where: {
+      companyId: input.companyId, supplierId: input.supplierId,
+      supplierInvoiceNo: { equals: supplierInvoiceNo, mode: "insensitive" },
+    }, select: { id: true } })) throw conflict("Nomor faktur pemasok sudah digunakan");
     const number = await nextDocumentNumber(tx, input.companyId, "SB");
     const bill = await tx.supplierBill.create({
       data: {
         companyId: input.companyId,
         supplierId: input.supplierId,
-        purchaseOrderId: input.purchaseOrderId,
+        purchaseOrderId,
         number,
-        supplierInvoiceNo: input.supplierInvoiceNo,
+        supplierInvoiceNo,
         status: "OPEN",
         dueDate: input.dueDate,
         subtotal: toPrismaMoney(subtotal),
@@ -324,7 +398,7 @@ export async function createSupplierBill(input: {
       include: { items: true },
     });
 
-    await postFromRule(tx, {
+    const journal = await postFromRule(tx, {
       companyId: input.companyId,
       sourceEvent: "supplier_bill.open",
       sourceDocType: "SupplierBill",
@@ -336,8 +410,9 @@ export async function createSupplierBill(input: {
       postedById: input.userId,
     });
 
+    if (!journal) throw conflict("Jurnal tagihan tidak terbentuk");
     return bill;
-  });
+  }, { isolationLevel: "ReadCommitted" });
 }
 
 export async function postSupplierPayment(input: {
@@ -349,14 +424,57 @@ export async function postSupplierPayment(input: {
   reference?: string;
   allocations: Array<{ billId: string; amount: number | string }>;
 }) {
-  const amount = money(input.amount);
-  if (amount.lte(0)) throw validationError("Jumlah pembayaran harus > 0");
-  const allocTotal = sumMoney(input.allocations.map((a) => a.amount));
-  if (!allocTotal.equals(amount)) {
+  const amount = procurementDecimal(input.amount, "Jumlah pembayaran");
+  if (!amount.gt(0)) throw validationError("Jumlah pembayaran harus > 0");
+  const billIds = input.allocations.map((a) => a.billId);
+  if (new Set(billIds).size !== billIds.length) throw validationError("Alokasi pembayaran duplikat");
+  const allocations = input.allocations.map((a) => {
+    const pay = procurementDecimal(a.amount, "Alokasi pembayaran");
+    if (!pay.gt(0)) throw validationError("Alokasi pembayaran harus > 0");
+    if (pay.decimalPlaces() > 2) throw validationError("Alokasi pembayaran maksimal 2 desimal");
+    return { billId: a.billId, amount: toPrismaMoney(pay) };
+  });
+  if (amount.decimalPlaces() > 2) throw validationError("Jumlah pembayaran maksimal 2 desimal");
+  if (!sumMoney(allocations.map((a) => a.amount)).equals(amount)) {
     throw validationError("Total alokasi harus sama dengan jumlah pembayaran");
   }
 
   return prisma.$transaction(async (tx) => {
+    await lockProcurement(tx, input.companyId);
+    await requireSupplier(tx, input.companyId, input.supplierId);
+    const settlements = [];
+    for (const a of allocations) {
+      const bill = await tx.supplierBill.findFirst({
+        where: { id: a.billId, companyId: input.companyId },
+      });
+      if (!bill) throw notFound("Tagihan tidak ditemukan");
+      if (bill.supplierId !== input.supplierId) throw conflict("Tagihan bukan milik pemasok ini");
+      if (!["OPEN", "PARTIALLY_PAID", "OVERDUE"].includes(bill.status)) {
+        throw conflict("Tagihan tidak dapat menerima pembayaran");
+      }
+      if (bill.purchaseOrderId) {
+        const match = await tx.threeWayMatch.findFirst({
+          where: { supplierBillId: bill.id, companyId: input.companyId },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          include: { goodsReceipt: { include: { items: true, purchaseOrder: { include: { items: true } } } }, supplierBill: { include: { items: true } } },
+        });
+        if (
+          !match?.goodsReceipt || !match.supplierBill || !match.isMatched || match.status !== "APPROVED" ||
+          match.purchaseOrderId !== bill.purchaseOrderId ||
+          !receiptMatchesBill(input.companyId, match.goodsReceipt, match.supplierBill) ||
+          !compareReceiptToBill(match.goodsReceipt, match.supplierBill).isMatched ||
+          await findReceiptClaim(tx, input.companyId, match.goodsReceipt.id, bill.id)
+        ) {
+          throw conflict(`Bill belum lolos three-way match; pembayaran diblokir (${bill.number})`);
+        }
+      }
+      const pay = money(a.amount);
+      if (pay.gt(money(bill.balance))) throw conflict("Alokasi melebihi saldo tagihan");
+      const amountPaid = money(bill.amountPaid).plus(pay);
+      const balance = money(bill.balance).minus(pay);
+      settlements.push({ id: bill.id, amountPaid: toPrismaMoney(amountPaid), balance: toPrismaMoney(balance), status: balance.isZero() ? "PAID" as const : "PARTIALLY_PAID" as const });
+    }
+
     const number = await nextDocumentNumber(tx, input.companyId, "SP");
     const payment = await tx.supplierPayment.create({
       data: {
@@ -369,47 +487,25 @@ export async function postSupplierPayment(input: {
         reference: input.reference,
         postedAt: new Date(),
         createdById: input.userId,
-        allocations: {
-          create: input.allocations.map((a) => ({
-            billId: a.billId,
-            amount: toPrismaMoney(money(a.amount)),
-          })),
-        },
+        allocations: { create: allocations },
       },
     });
-
-    for (const a of input.allocations) {
-      const bill = await tx.supplierBill.findFirst({
-        where: { id: a.billId, companyId: input.companyId },
-      });
-      if (!bill) throw notFound("Tagihan tidak ditemukan");
-      const pay = money(a.amount);
-      if (pay.gt(money(bill.balance))) throw conflict("Alokasi melebihi saldo tagihan");
-      const amountPaid = money(bill.amountPaid).plus(pay);
-      const balance = money(bill.total).minus(amountPaid);
-      await tx.supplierBill.update({
-        where: { id: bill.id },
-        data: {
-          amountPaid: toPrismaMoney(amountPaid),
-          balance: toPrismaMoney(balance),
-          status: balance.lte(0) ? "PAID" : "PARTIALLY_PAID",
-        },
-      });
+    for (const { id, ...data } of settlements) {
+      await tx.supplierBill.update({ where: { id, companyId: input.companyId }, data });
     }
-
-    await postFromRule(tx, {
+    const journal = await postFromRule(tx, {
       companyId: input.companyId,
       sourceEvent: "supplier_payment.post",
       sourceDocType: "SupplierPayment",
       sourceDocId: payment.id,
       description: `SP ${payment.number}`,
-      amount: amount.toString(),
+      amount: toPrismaMoney(amount),
       idempotencyKey: `je:sp:${payment.id}`,
       postedById: input.userId,
     });
-
+    if (!journal) throw conflict("Jurnal pembayaran tidak terbentuk");
     return payment;
-  });
+  }, { isolationLevel: "ReadCommitted" });
 }
 
 // Advanced procurement
@@ -451,6 +547,8 @@ export async function approvePurchaseRequest(
 ) {
   const pr = await prisma.purchaseRequest.findFirst({ where: { id, companyId } });
   if (!pr) throw notFound("PR tidak ditemukan");
+  // ponytail: PR has no amount field, so matrix rows matching amount=0 apply; add PR total to schema for amount-banded routing.
+  await assertApprovalRole({ companyId, userId, docType: "PURCHASE_REQUEST", amount: 0 });
   return prisma.purchaseRequest.update({
     where: { id },
     data: {
@@ -529,6 +627,7 @@ export async function awardRfq(input: {
   userId: string;
   rfqId: string;
   quotationId: string;
+  contractId?: string;
   warehouseId?: string;
   branchId?: string;
 }) {
@@ -538,6 +637,22 @@ export async function awardRfq(input: {
       include: { items: true },
     });
     if (!quotation) throw notFound("Quotation tidak ditemukan");
+
+    const contract = input.contractId
+      ? await tx.purchaseContract.findFirst({
+          where: { id: input.contractId, companyId: input.companyId, supplierId: quotation.supplierId },
+        })
+      : undefined;
+    if (input.contractId && !contract) throw notFound("Kontrak tidak ditemukan");
+    if (contract) {
+      const remaining = contract.ceilingAmount == null
+        ? null
+        : money(contract.ceilingAmount).minus(money(contract.usedAmount));
+      if (money(quotation.total).lt(0)) throw validationError("Total quotation harus >= 0");
+      if (remaining != null && money(quotation.total).gt(remaining)) {
+        throw conflict(`Award melebihi sisa plafon kontrak ${contract.number}`);
+      }
+    }
 
     await tx.vendorQuotation.updateMany({
       where: { rfqId: input.rfqId },
@@ -579,6 +694,7 @@ export async function awardRfq(input: {
         supplierId: quotation.supplierId,
         branchId: input.branchId,
         warehouseId: input.warehouseId,
+        contractId: contract?.id,
         number,
         status: "APPROVED",
         approvedById: input.userId,
@@ -590,7 +706,146 @@ export async function awardRfq(input: {
       },
       include: { items: true },
     });
+
+    if (contract) {
+      await tx.purchaseContract.update({
+        where: { id: contract.id },
+        data: {
+          usedAmount: toPrismaMoney(money(contract.usedAmount).plus(money(quotation.total))),
+        },
+      });
+    }
+
     return { quotation, purchaseOrder: po };
+  }, { isolationLevel: "Serializable" });
+}
+
+const MATCH_QTY_TOL = "0.0001";
+const MATCH_PRICE_TOL = "1";
+
+export type ThreeWayLineResult = {
+  productId: string;
+  poQuantity: string;
+  grQuantity: string;
+  billQuantity: string;
+  qtyVariance: string;
+  priceVariance: string;
+  matched: boolean;
+};
+
+export type ThreeWayResult = {
+  lines: ThreeWayLineResult[];
+  isMatched: boolean;
+  qtyVariance: string;
+  priceVariance: string;
+};
+
+/** Per-line three-way match: PO line vs GR line vs bill line, keyed by productId. */
+export function matchThreeWayLines(
+  poItems: Array<{ productId: string; quantity: number | string; unitPrice: number | string }>,
+  grItems: Array<{ productId: string; quantityReceived: number | string; unitCost: number | string }>,
+  billItems: Array<{ productId?: string | null; quantity: number | string; unitPrice: number | string }>,
+): ThreeWayResult {
+  const ids = new Set<string>([
+    ...grItems.map((i) => i.productId),
+    ...billItems.filter((i) => i.productId).map((i) => i.productId!),
+  ]);
+  const lines: ThreeWayLineResult[] = [];
+  let qtyVariance = qty(0);
+  let priceVariance = money(0);
+  for (const productId of ids) {
+    const poItem = poItems.find((i) => i.productId === productId);
+    const grItem = grItems.find((i) => i.productId === productId);
+    const billItem = billItems.find((i) => i.productId === productId);
+    const grQtyValue = qty(grItem ? grItem.quantityReceived : 0);
+    const billQtyValue = qty(billItem ? billItem.quantity : 0);
+    const grPrice = money(grItem ? grItem.unitCost : 0);
+    const billPrice = money(billItem ? billItem.unitPrice : 0);
+    const lineQtyVariance = billQtyValue.minus(grQtyValue);
+    const linePriceVariance = billQtyValue.mul(billPrice).minus(grQtyValue.mul(grPrice));
+    const poPriceOk = !!poItem && billPrice.minus(money(poItem.unitPrice)).abs().lte(money(MATCH_PRICE_TOL));
+    const matched =
+      !!poItem && !!grItem && !!billItem &&
+      qty(poItem.quantity).gt(0) && grQtyValue.gt(0) && billQtyValue.gt(0) &&
+      money(poItem.unitPrice).gte(0) && grPrice.gte(0) && billPrice.gte(0) &&
+      lineQtyVariance.abs().lte(qty(MATCH_QTY_TOL)) &&
+      linePriceVariance.abs().lte(money(MATCH_PRICE_TOL)) &&
+      poPriceOk &&
+      grQtyValue.lte(qty(poItem.quantity)) && billQtyValue.lte(qty(poItem.quantity));
+    lines.push({
+      productId,
+      poQuantity: (poItem ? qty(poItem.quantity) : qty(0)).toString(),
+      grQuantity: grQtyValue.toString(),
+      billQuantity: billQtyValue.toString(),
+      qtyVariance: lineQtyVariance.toString(),
+      priceVariance: linePriceVariance.toString(),
+      matched,
+    });
+    qtyVariance = qtyVariance.plus(lineQtyVariance);
+    priceVariance = priceVariance.plus(linePriceVariance);
+  }
+  return {
+    lines,
+    isMatched: lines.length > 0 && billItems.every((i) => !!i.productId) &&
+      [poItems, grItems, billItems].every((items) => new Set(items.map((i) => i.productId)).size === items.length) && lines.every((l) => l.matched),
+    qtyVariance: qtyVariance.toString(),
+    priceVariance: priceVariance.toString(),
+  };
+}
+
+/** Quote comparison scoring: lowest total scores 100, ties by later validUntil. */
+export function scoreQuotations(
+  quotations: Array<{
+    id: string;
+    supplierId: string;
+    total: number | string;
+    validUntil?: Date | null;
+  }>,
+) {
+  if (quotations.some((q) => !money(q.total).isFinite() || money(q.total).lt(0))) {
+    throw validationError("Total quotation harus >= 0");
+  }
+  const sorted = [...quotations].sort((a, b) => {
+    const byTotal = money(a.total).cmp(money(b.total));
+    if (byTotal !== 0) return byTotal;
+    const aUntil = a.validUntil?.getTime() ?? 0;
+    const bUntil = b.validUntil?.getTime() ?? 0;
+    return bUntil - aUntil;
+  });
+  const best = sorted.length ? money(sorted[0].total) : money(0);
+  return sorted.map((q) => ({
+    id: q.id,
+    supplierId: q.supplierId,
+    total: q.total,
+    score: money(q.total).isZero() ? 100 : Number(best.div(money(q.total)).mul(100).toFixed(2)),
+  }));
+}
+
+type ReceiptForMatch = Prisma.GoodsReceiptGetPayload<{
+  include: { items: true; purchaseOrder: { include: { items: true } } };
+}>;
+type BillForMatch = Prisma.SupplierBillGetPayload<{ include: { items: true } }>;
+
+function receiptMatchesBill(companyId: string, gr: ReceiptForMatch, bill: BillForMatch) {
+  return bill.companyId === companyId && gr.companyId === companyId && gr.purchaseOrder.companyId === companyId &&
+    gr.status === "POSTED" && bill.purchaseOrderId === gr.purchaseOrderId && gr.purchaseOrder.id === gr.purchaseOrderId &&
+    bill.supplierId === gr.supplierId && gr.purchaseOrder.supplierId === gr.supplierId;
+}
+
+function compareReceiptToBill(gr: ReceiptForMatch, bill: BillForMatch) {
+  return matchThreeWayLines(
+    gr.purchaseOrder.items.map((i) => ({ productId: i.productId, quantity: i.quantity.toString(), unitPrice: i.unitPrice.toString() })),
+    gr.items.map((i) => ({ productId: i.productId, quantityReceived: i.quantityReceived.toString(), unitCost: i.unitCost.toString() })),
+    bill.items.map((i) => ({ productId: i.productId, quantity: i.quantity.toString(), unitPrice: i.unitPrice.toString() })),
+  );
+}
+
+function findReceiptClaim(tx: Prisma.TransactionClient, companyId: string, goodsReceiptId: string, supplierBillId: string) {
+  // ponytail: one receipt per bill. Keep approved evidence reserved, even after payment;
+  // split/combined receipts or releasing claims needs explicit allocation/reversal records.
+  return tx.threeWayMatch.findFirst({
+    where: { companyId, goodsReceiptId, supplierBillId: { not: supplierBillId }, status: "APPROVED", isMatched: true },
+    select: { id: true },
   });
 }
 
@@ -600,38 +855,42 @@ export async function reviewThreeWayMatch(input: {
   goodsReceiptId: string;
   supplierBillId: string;
 }) {
-  const gr = await prisma.goodsReceipt.findFirst({
-    where: { id: input.goodsReceiptId, companyId: input.companyId },
-    include: { items: true, purchaseOrder: { include: { items: true } } },
-  });
-  const bill = await prisma.supplierBill.findFirst({
-    where: { id: input.supplierBillId, companyId: input.companyId },
-    include: { items: true },
-  });
-  if (!gr || !bill) throw notFound("Dokumen match tidak lengkap");
+  return prisma.$transaction(async (tx) => {
+    await lockProcurement(tx, input.companyId);
+    const gr = await tx.goodsReceipt.findFirst({
+      where: { id: input.goodsReceiptId, companyId: input.companyId },
+      include: { items: true, purchaseOrder: { include: { items: true } } },
+    });
+    const bill = await tx.supplierBill.findFirst({
+      where: { id: input.supplierBillId, companyId: input.companyId },
+      include: { items: true },
+    });
+    if (!gr || !bill) throw notFound("Dokumen match tidak lengkap");
+    if (!receiptMatchesBill(input.companyId, gr, bill)) throw conflict("Bill dan GR bukan dari PO yang sama atau GR belum diposting");
+    if (!["OPEN", "PARTIALLY_PAID", "OVERDUE"].includes(bill.status)) throw conflict("Status tagihan tidak dapat dicocokkan");
 
-  const grQty = sumMoney(gr.items.map((i) => i.quantityReceived));
-  const billQty = sumMoney(bill.items.map((i) => i.quantity));
-  const grValue = sumMoney(
-    gr.items.map((i) => qty(i.quantityReceived).mul(money(i.unitCost))),
-  );
-  const billValue = money(bill.subtotal);
-  const qtyVariance = billQty.minus(grQty);
-  const priceVariance = billValue.minus(grValue);
-  const isMatched = qtyVariance.abs().lte(0.0001) && priceVariance.abs().lte(1);
-
-  return prisma.threeWayMatch.create({
-    data: {
-      companyId: input.companyId,
-      purchaseOrderId: gr.purchaseOrderId,
-      goodsReceiptId: gr.id,
-      supplierBillId: bill.id,
-      status: isMatched ? "APPROVED" : "REVIEW",
-      qtyVariance: toPrismaDecimal(qtyVariance),
-      priceVariance: toPrismaMoney(priceVariance),
-      isMatched,
-      reviewedById: input.userId,
-      reviewedAt: new Date(),
-    },
-  });
+    const approved = await tx.threeWayMatch.findFirst({
+      where: { companyId: input.companyId, supplierBillId: bill.id, status: "APPROVED", isMatched: true },
+      select: { goodsReceiptId: true },
+    });
+    if (approved && approved.goodsReceiptId !== gr.id) throw conflict("Tagihan sudah terikat pada penerimaan lain");
+    const result = compareReceiptToBill(gr, bill);
+    if (result.isMatched && await findReceiptClaim(tx, input.companyId, gr.id, bill.id)) {
+      throw conflict("Penerimaan sudah dicocokkan dengan tagihan lain");
+    }
+    return tx.threeWayMatch.create({
+      data: {
+        companyId: input.companyId,
+        purchaseOrderId: gr.purchaseOrderId,
+        goodsReceiptId: gr.id,
+        supplierBillId: bill.id,
+        status: result.isMatched ? "APPROVED" : "REVIEW",
+        qtyVariance: toPrismaDecimal(qty(result.qtyVariance)),
+        priceVariance: toPrismaMoney(money(result.priceVariance)),
+        isMatched: result.isMatched,
+        reviewedById: input.userId,
+        reviewedAt: new Date(),
+      },
+    });
+  }, { isolationLevel: "ReadCommitted" });
 }

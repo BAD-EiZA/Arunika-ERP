@@ -160,7 +160,8 @@ export function RecurringClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const f = formToObject(e.currentTarget);
+                    const form = e.currentTarget;
+                    const f = formToObject(form);
                     mutation.mutate(
                       {
                         action: "create_journal",
@@ -182,7 +183,7 @@ export function RecurringClient() {
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -193,7 +194,7 @@ export function RecurringClient() {
                     <Field label="Nama">
                       <Input name="name" required />
                     </Field>
-                    <Field label="Frekuensi">
+                    <Field label="Frekuensi" hint="Seberapa sering dokumen dibuat otomatis, dihitung mulai dari tanggal jalan berikutnya.">
                       <Select name="frequency" defaultValue="MONTHLY">
                         <option value="WEEKLY">Mingguan</option>
                         <option value="MONTHLY">Bulanan</option>
@@ -253,7 +254,8 @@ export function RecurringClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const f = formToObject(e.currentTarget);
+                    const form = e.currentTarget;
+                    const f = formToObject(form);
                     mutation.mutate(
                       {
                         action: "create_invoice",
@@ -273,7 +275,7 @@ export function RecurringClient() {
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -294,7 +296,7 @@ export function RecurringClient() {
                         ))}
                       </Select>
                     </Field>
-                    <Field label="Frekuensi">
+                    <Field label="Frekuensi" hint="Seberapa sering dokumen dibuat otomatis, dihitung mulai dari tanggal jalan berikutnya.">
                       <Select name="frequency" defaultValue="MONTHLY">
                         <option value="MONTHLY">Bulanan</option>
                         <option value="QUARTERLY">Kuartal</option>

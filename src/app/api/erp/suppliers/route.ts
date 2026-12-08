@@ -1,4 +1,5 @@
-import { requirePermission, requireTenant } from "@/lib/auth";
+import { requireView } from "@/lib/api-view";
+import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { pageMeta, parsePageParams } from "@/lib/pagination";
@@ -8,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   return withApiHandler(async () => {
-    const ctx = await requireTenant();
+    const ctx = await requireView("suppliers");
     const { searchParams } = new URL(req.url);
     const { page, limit, skip } = parsePageParams(searchParams);
     const where = { companyId: ctx.companyId };

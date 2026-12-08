@@ -529,16 +529,11 @@ export function MarketingHome() {
           </div>
 
           <Drawer>
-            <Drawer.Trigger>
-              <Button
-                variant="secondary"
-                size="sm"
-                isIconOnly
-                className="lg:hidden"
-                aria-label="Menu"
-              >
-                <Menu className="size-4" />
-              </Button>
+            <Drawer.Trigger
+              aria-label="Menu"
+              className="flex size-8 items-center justify-center rounded-lg border border-border bg-surface text-foreground/80 lg:hidden"
+            >
+              <Menu className="size-4" />
             </Drawer.Trigger>
             <Drawer.Backdrop>
               <Drawer.Content placement="left" className="w-[min(100%,20rem)]">

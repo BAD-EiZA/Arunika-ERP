@@ -1,17 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Badge,
   Button,
   Card,
   EmptyState,
   Field,
+  FilterChips,
   FormGrid,
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -27,10 +27,8 @@ import {
   usePurchaseOrderMutation,
   usePurchaseOrdersQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
-import { cn } from "@/lib/cn";
 import {
   CheckCircle2,
   ClipboardList,
@@ -58,64 +56,18 @@ function poTone(
   return "default";
 }
 
-function FilterChips<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  options: Array<{ id: T; label: string; count?: number }>;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((o) => {
-        const active = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onChange(o.id)}
-            className={cn(
-              "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-              active
-                ? "border-[#0F4C75] bg-[#0F4C75] text-white"
-                : "border-border/70 bg-white text-muted hover:border-[#0F4C75]/30 hover:text-[#0F4C75]",
-            )}
-          >
-            {o.label}
-            {typeof o.count === "number" ? (
-              <span
-                className={cn(
-                  "ml-1.5 tabular-nums",
-                  active ? "text-white/80" : "text-muted",
-                )}
-              >
-                {o.count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 export function PurchaseOrdersClient() {
   const query = usePurchaseOrdersQuery();
   const mutation = usePurchaseOrderMutation();
   const data = query.data;
-  const [lines, setLines] = useState<LineItemDraft[]>([]);
+  const [draftLines, setLines] = useState<LineItemDraft[] | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [filter, setFilter] = useState<PoFilter>("ALL");
 
   const orders = data?.orders ?? [];
 
-  useEffect(() => {
-    if (data?.products?.length && lines.length === 0) {
-      setLines(createInitialLines(data.products, "buy"));
-    }
-  }, [data?.products, lines.length]);
+  const lines = draftLines ?? (data?.products?.length ? createInitialLines(data.products, "buy") : []);
+  const resetLines = () => setLines(null);
 
   const stats = useMemo(() => {
     let draft = 0;
@@ -149,8 +101,7 @@ export function PurchaseOrdersClient() {
     });
   }, [orders, filter]);
 
-  const ordersPage = useClientPage(filtered, 20);
-
+  
   return (
     <ListPageShell>
       <PageHeader
@@ -203,7 +154,8 @@ export function PurchaseOrdersClient() {
                   className="space-y-4"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const fd = new FormData(e.currentTarget);
+                    const form = e.currentTarget;
+                    const fd = new FormData(form);
                     const items = linesToPayload(lines);
                     if (!items.length) return;
                     mutation.mutate(
@@ -219,8 +171,8 @@ export function PurchaseOrdersClient() {
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
-                          setLines(createInitialLines(data.products, "buy"));
+                          form.reset();
+                          resetLines();
                           setShowCreate(false);
                         },
                       },
@@ -301,7 +253,6 @@ export function PurchaseOrdersClient() {
                   value={filter}
                   onChange={(v) => {
                     setFilter(v);
-                    ordersPage.setPage(1);
                   }}
                   options={[
                     {
@@ -329,7 +280,7 @@ export function PurchaseOrdersClient() {
                 />
               </div>
 
-              {ordersPage.total === 0 ? (
+              {filtered.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Truck}
@@ -356,7 +307,7 @@ export function PurchaseOrdersClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="purchase-orders-orders" exportFileName="purchase-orders-orders"
                     headers={[
                       "Nomor",
                       "Pemasok",
@@ -367,7 +318,7 @@ export function PurchaseOrdersClient() {
                       "Aksi",
                     ]}
                   >
-                    {ordersPage.items.map((po) => (
+                    {filtered.map((po) => (
                       <tr key={po.id}>
                         <td className="px-3 py-2">
                           <a
@@ -437,13 +388,6 @@ export function PurchaseOrdersClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={ordersPage.page}
-                    totalPages={ordersPage.totalPages}
-                    total={ordersPage.total}
-                    limit={ordersPage.limit}
-                    onPageChange={ordersPage.setPage}
-                  />
                 </>
               )}
             </Card>

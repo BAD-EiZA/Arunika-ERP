@@ -95,14 +95,15 @@ export function PayrollClient() {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
+              const form = e.currentTarget;
               mutation.mutate(
                 {
                   action: "prepare",
-                  ...formToObject(e.currentTarget),
+                  ...formToObject(form),
                 },
                 {
                   onSuccess: () => {
-                    e.currentTarget.reset();
+                    form.reset();
                     setShowPrepare(false);
                   },
                 },
@@ -206,6 +207,12 @@ export function PayrollClient() {
                         ) : null}
                         {r.status === "APPROVED" ? (
                           <Button
+                            confirm={{
+                              title: "Posting payroll?",
+                              description: "Jurnal gaji akan dibuat di buku besar. Pastikan nominal sudah benar.",
+                              confirmLabel: "Ya, posting",
+                              tone: "accent",
+                            }}
                             type="button"
                             disabled={mutation.isPending}
                             onClick={() =>

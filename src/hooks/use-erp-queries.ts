@@ -555,7 +555,7 @@ export function useCreateSupplierBillMutation() {
   return useMutation({
     mutationFn: (body: {
       supplierId: string;
-      purchaseOrderId?: string;
+      purchaseOrderId: string;
       supplierInvoiceNo?: string;
       items: Array<{
         productId?: string;

@@ -7,6 +7,12 @@ import {
   seedPostingRules,
 } from "@/server/services/onboarding";
 import { ROLE_PERMISSIONS, SYSTEM_ROLES } from "@/lib/permissions";
+import { setActiveCompanyId } from "@/lib/auth";
+
+let transactionCommitted: boolean;
+let membershipFailure: Error | null;
+let ownerRoleRow: { id: string; code: string } | null;
+let transactionClient: Record<string, Record<string, jest.Mock>>;
 
 const prismaMock = {
   permission: { upsert: jest.fn() },
@@ -31,6 +37,7 @@ const prismaMock = {
   company: {
     findUnique: jest.fn(),
   },
+  auditLog: { create: jest.fn() },
   membership: { create: jest.fn() },
   $transaction: jest.fn(),
 };
@@ -70,8 +77,15 @@ describe("onboarding", () => {
     prismaMock.company.findUnique.mockResolvedValue(null);
     prismaMock.role.findFirst.mockResolvedValue({ id: "owner-role", code: "OWNER" });
     prismaMock.membership.create.mockResolvedValue({});
+    prismaMock.auditLog.create.mockResolvedValue({});
+    transactionCommitted = false;
+    membershipFailure = null;
+    ownerRoleRow = { id: "owner-role", code: "OWNER" };
     prismaMock.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => {
-      const tx = {
+      const commit = jest.fn(async () => {
+        transactionCommitted = true;
+      });
+      transactionClient = {
         company: {
           create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
             id: "co1",
@@ -101,8 +115,52 @@ describe("onboarding", () => {
         fiscalPeriod: { create: jest.fn(async () => ({})) },
         taxRegistration: { create: jest.fn(async () => ({})) },
         bankAccount: { create: jest.fn(async () => ({})) },
+        permission: {
+          upsert: jest.fn(async () => ({})),
+          findMany: jest.fn(async () =>
+            (await import("@/lib/permissions")).PERMISSIONS.map((code: string, i: number) => ({
+              id: `p${i}`,
+              code,
+            })),
+          ),
+        },
+        role: {
+          upsert: jest.fn(async ({ create }: { create: { code: string } }) => ({
+            id: `role-${create.code}`,
+            code: create.code,
+          })),
+          findFirst: jest.fn(async () => ownerRoleRow),
+        },
+        rolePermission: {
+          deleteMany: jest.fn(async () => ({})),
+          createMany: jest.fn(async () => ({})),
+        },
+        account: { upsert: jest.fn(async () => ({})) },
+        taxCode: {
+          findFirst: jest.fn(async () => null),
+          create: jest.fn(async () => ({})),
+        },
+        postingRule: { upsert: jest.fn(async () => ({ id: "rule1" })) },
+        postingRuleVersion: {
+          count: jest.fn(async () => 0),
+          create: jest.fn(async () => ({})),
+        },
+        membership: {
+          create: jest.fn(async () => {
+            if (membershipFailure) throw membershipFailure;
+            return {};
+          }),
+        },
+        auditLog: { create: jest.fn(async () => ({})) },
       };
-      return fn(tx);
+      try {
+        const result = await fn(transactionClient);
+        await commit();
+        return result;
+      } catch (error) {
+        transactionCommitted = false;
+        throw error;
+      }
     });
   });
 
@@ -190,7 +248,54 @@ describe("onboarding", () => {
       warehouseName: "Gudang",
     });
     expect(result.company.id).toBe("co1");
-    expect(prismaMock.membership.create).toHaveBeenCalled();
+    expect(transactionClient.membership.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("onboardCompany runs every bootstrap step inside one transaction", async () => {
+    await onboardCompany({ userId: "u", name: "Atomic" });
+    expect(transactionCommitted).toBe(true);
+    // No global (non-transactional) role/audit/membership writes during bootstrap
+    expect(prismaMock.role.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.membership.create).not.toHaveBeenCalled();
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+    expect(transactionClient.permission.upsert).toHaveBeenCalled();
+    expect(transactionClient.role.upsert).toHaveBeenCalled();
+    expect(transactionClient.account.upsert).toHaveBeenCalled();
+    expect(transactionClient.taxCode.create).toHaveBeenCalled();
+    expect(transactionClient.postingRule.upsert).toHaveBeenCalled();
+    expect(transactionClient.membership.create).toHaveBeenCalledTimes(1);
+    expect(transactionClient.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(setActiveCompanyId).toHaveBeenCalledWith("co1");
+  });
+
+  it("onboardCompany grants owner branch and warehouse access + company defaults", async () => {
+    await onboardCompany({ userId: "u", name: "Scoped" });
+    const membershipData = transactionClient.membership.create.mock.calls[0][0].data;
+    expect(membershipData).toMatchObject({
+      companyId: "co1",
+      userId: "u",
+      roleId: "owner-role",
+      status: "ACTIVE",
+      branchAccess: { create: [{ branchId: "br1" }] },
+      warehouseAccess: { create: [{ warehouseId: "wh1" }] },
+    });
+    const settingsData = transactionClient.companySetting.create.mock.calls[0][0].data;
+    expect(settingsData).toEqual({
+      companyId: "co1",
+      defaultBranchId: "br1",
+      defaultWarehouseId: "wh1",
+    });
+  });
+
+  it("onboardCompany rolls back everything when a later step fails", async () => {
+    membershipFailure = new Error("membership explode");
+    await expect(onboardCompany({ userId: "u", name: "Boom" })).rejects.toThrow(
+      "membership explode",
+    );
+    expect(transactionCommitted).toBe(false);
+    expect(setActiveCompanyId).not.toHaveBeenCalled();
+    expect(prismaMock.role.upsert).not.toHaveBeenCalled();
+    expect(prismaMock.membership.create).not.toHaveBeenCalled();
   });
 
   it("onboardCompany handles existing code and slug fallback", async () => {
@@ -206,8 +311,7 @@ describe("onboarding", () => {
   });
 
   it("onboardCompany throws when owner role missing", async () => {
-    prismaMock.permission.findMany = jest.fn(async () => []);
-    prismaMock.role.findFirst.mockResolvedValue(null);
+    ownerRoleRow = null;
     await expect(
       onboardCompany({ userId: "u", name: "X" }),
     ).rejects.toThrow("Role OWNER gagal dibuat");
@@ -221,7 +325,7 @@ describe("onboarding", () => {
       })),
     );
     await onboardCompany({ userId: "u", name: "Y" });
-    expect(prismaMock.membership.create).toHaveBeenCalled();
+    expect(transactionClient.membership.create).toHaveBeenCalled();
   });
 
   it("slugify empty-ish name uses CO", async () => {
@@ -235,4 +339,5 @@ describe("onboarding", () => {
     await onboardCompany({ userId: "u", name: "!!!" });
     expect(prismaMock.$transaction).toHaveBeenCalled();
   });
+
 });

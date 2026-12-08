@@ -1,4 +1,5 @@
-import { requirePermission, requireTenant } from "@/lib/auth";
+import { requireView } from "@/lib/api-view";
+import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import {
   deleteApprovalMatrix,
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-    const ctx = await requireTenant();
+    const ctx = await requireView("finance/approvals");
     const rows = await listApprovalMatrix(ctx.companyId);
     return {
       matrix: rows.map((r) => ({

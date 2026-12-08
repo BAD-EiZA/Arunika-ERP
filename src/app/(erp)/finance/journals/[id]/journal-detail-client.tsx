@@ -135,6 +135,12 @@ export function JournalDetailClient({ id }: { id: string }) {
                 </Link>
                 {j.status === "DRAFT" ? (
                   <Button
+                    confirm={{
+                      title: "Posting jurnal ini?",
+                      description: "Jurnal yang sudah diposting masuk ke buku besar dan tidak bisa diedit lagi.",
+                      confirmLabel: "Ya, posting",
+                      tone: "accent",
+                    }}
                     type="button"
                     disabled={mutation.isPending}
                     onClick={() =>
@@ -149,6 +155,11 @@ export function JournalDetailClient({ id }: { id: string }) {
                 ) : null}
                 {j.status === "POSTED" ? (
                   <Button
+                    confirm={{
+                      title: "Reverse jurnal ini?",
+                      description: "Sistem akan membuat jurnal pembalik dengan nilai berlawanan. Tindakan ini tidak bisa dibatalkan.",
+                      confirmLabel: "Ya, reverse",
+                    }}
                     type="button"
                     variant="secondary"
                     disabled={mutation.isPending}

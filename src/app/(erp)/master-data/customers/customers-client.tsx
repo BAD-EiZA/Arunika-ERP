@@ -5,21 +5,18 @@ import {
   Button,
   Card,
   EmptyState,
-  Field,
-  FormGrid,
-  Input,
   ListPageShell,
   PageHeader,
   PaginationBar,
   StatCard,
   Table,
 } from "@/components/ui";
-import { MutationError, QueryBoundary } from "@/components/query-state";
+import { QueryBoundary } from "@/components/query-state";
 import {
   useCreateCustomerMutation,
   useCustomersQuery,
 } from "@/hooks/use-erp-queries";
-import { formToObject } from "@/lib/api-client";
+import { PartnerCreateForm } from "@/components/partner-form";
 import { Plus, Users } from "lucide-react";
 
 const PAGE_SIZE = 20;
@@ -44,11 +41,11 @@ export function CustomersClient() {
         actions={
           <Button
             type="button"
-            onClick={() => setShowCreate((v) => !v)}
-            variant={showCreate ? "secondary" : "primary"}
+            onClick={() => setShowCreate(true)}
+            disabled={showCreate}
           >
             <Plus className="mr-1.5 size-4" />
-            {showCreate ? "Tutup form" : "Tambah pelanggan"}
+            Tambah pelanggan
           </Button>
         }
       />
@@ -77,51 +74,15 @@ export function CustomersClient() {
 
             {showCreate ? (
               <Card title="Tambah pelanggan">
-                <form
-                  className="space-y-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const body = formToObject(e.currentTarget);
-                    createCustomer.mutate(body, {
-                      onSuccess: () => {
-                        e.currentTarget.reset();
-                        setPage(1);
-                        setShowCreate(false);
-                      },
-                    });
+                <PartnerCreateForm
+                  mutation={createCustomer}
+                  entityLabel="Pelanggan"
+                  onDone={() => {
+                    setPage(1);
+                    setShowCreate(false);
                   }}
-                >
-                  <FormGrid>
-                    <Field label="Kode">
-                      <Input name="code" required />
-                    </Field>
-                    <Field label="Nama">
-                      <Input name="name" required />
-                    </Field>
-                    <Field label="Email">
-                      <Input name="email" type="email" />
-                    </Field>
-                    <Field label="Telepon">
-                      <Input name="phone" />
-                    </Field>
-                  </FormGrid>
-                  <MutationError error={createCustomer.error} />
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="submit"
-                      disabled={createCustomer.isPending}
-                    >
-                      {createCustomer.isPending ? "Menyimpan..." : "Simpan"}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => setShowCreate(false)}
-                    >
-                      Batal
-                    </Button>
-                  </div>
-                </form>
+                  onCancel={() => setShowCreate(false)}
+                />
               </Card>
             ) : null}
 

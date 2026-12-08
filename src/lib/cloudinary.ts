@@ -30,6 +30,7 @@ export function createUploadSignature(input: {
   const params: Record<string, string | number> = {
     timestamp,
     folder: input.folder,
+    overwrite: "false",
   };
   if (input.publicId) params.public_id = input.publicId;
   if (input.accessMode === "authenticated") {
@@ -46,6 +47,7 @@ export function createUploadSignature(input: {
     apiKey: process.env.CLOUDINARY_API_KEY as string,
     timestamp,
     folder: input.folder,
+    overwrite: "false",
     publicId: input.publicId,
     type: input.accessMode === "authenticated" ? "authenticated" : "upload",
     signature,

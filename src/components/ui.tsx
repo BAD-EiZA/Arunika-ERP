@@ -3,6 +3,8 @@
 import {
   Children,
   isValidElement,
+  useMemo,
+  useState,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -24,12 +26,35 @@ import {
   Pagination,
   Skeleton,
   Spinner,
-  Table as HeroTable,
   Tabs,
   TextArea as HeroTextArea,
 } from "@heroui/react";
 import { Inbox, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { DataTable, type DataColumn } from "@/components/data-table";
+import {
+  AppSelect,
+  ConfirmDialog,
+  DateInput,
+  InfoHint,
+  type ConfirmOptions,
+} from "@/components/ui-advanced";
+
+export {
+  AppSwitch,
+  CheckboxList,
+  ConfirmDialog,
+  DateInput,
+  FilterChips,
+  FormSection,
+  InfoHint,
+  NumberInput,
+  ProgressMeter,
+  SearchInput,
+  Shortcut,
+  TagList,
+  useConfirm,
+} from "@/components/ui-advanced";
 
 export function PageHeader({
   title,
@@ -43,10 +68,10 @@ export function PageHeader({
   crumbs?: Array<{ label: string; href?: string }>;
 }) {
   return (
-    <div className="mb-7 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0 space-y-2">
+    <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between md:mb-8">
+      <div className="min-w-0 space-y-1.5">
         {crumbs && crumbs.length > 0 ? (
-          <Breadcrumbs className="text-xs">
+          <Breadcrumbs className="mb-1 text-xs">
             {crumbs.map((c) => (
               <Breadcrumbs.Item key={c.label} href={c.href}>
                 {c.label}
@@ -54,17 +79,17 @@ export function PageHeader({
             ))}
           </Breadcrumbs>
         ) : null}
-        <h1 className="text-2xl font-semibold tracking-tight text-[#0F4C75] md:text-[1.75rem]">
+        <h1 className="text-[1.6rem] font-semibold tracking-[-0.02em] text-foreground md:text-[1.85rem]">
           {title}
         </h1>
         {description ? (
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
+          <p className="max-w-2xl text-[14px] leading-relaxed text-muted">
             {description}
           </p>
         ) : null}
       </div>
       {actions ? (
-        <div className="flex flex-wrap gap-2 shrink-0">{actions}</div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
       ) : null}
     </div>
   );
@@ -82,14 +107,14 @@ export function Card({
   return (
     <HeroCard
       className={cn(
-        "w-full rounded-2xl border border-border/80 shadow-[0_2px_8px_rgba(15,76,117,0.04)]",
+        "w-full rounded-2xl border border-border bg-surface shadow-[var(--surface-shadow)]",
         className,
       )}
       variant="default"
     >
       {title ? (
-        <HeroCard.Header>
-          <HeroCard.Title className="text-sm font-semibold text-[#0F4C75]">
+        <HeroCard.Header className="border-b border-separator pb-3">
+          <HeroCard.Title className="text-[15px] font-semibold tracking-tight text-foreground">
             {title}
           </HeroCard.Title>
         </HeroCard.Header>
@@ -111,9 +136,12 @@ export function Button({
   name,
   value,
   onClick,
+  confirm,
+  size,
+  "aria-label": ariaLabel,
 }: {
   className?: string;
-  variant?: "primary" | "secondary" | "ghost" | "danger";
+  variant?: "primary" | "secondary" | "ghost" | "danger" | "danger-soft" | "tertiary" | "outline";
   type?: "button" | "submit" | "reset";
   disabled?: boolean;
   children?: ReactNode;
@@ -121,29 +149,65 @@ export function Button({
   name?: string;
   value?: string;
   onClick?: ButtonHTMLAttributes<HTMLButtonElement>["onClick"];
+  /** Ask for confirmation (HeroUI AlertDialog) before running onClick / submitting. */
+  confirm?: ConfirmOptions;
+  size?: "sm" | "md" | "lg";
+  "aria-label"?: string;
 }) {
-  const heroVariant =
-    variant === "primary"
-      ? "primary"
-      : variant === "secondary"
-        ? "secondary"
-        : variant === "danger"
-          ? "danger"
-          : "ghost";
+  const [asking, setAsking] = useState(false);
+  const [pending, setPending] = useState<
+    { kind: "click"; event: React.MouseEvent<HTMLButtonElement> } | { kind: "submit"; form: HTMLFormElement; button: HTMLButtonElement } | null
+  >(null);
+
+  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!confirm) {
+      onClick?.(e);
+      return;
+    }
+    e.preventDefault();
+    const btn = e.currentTarget;
+    if (type === "submit" && btn.form) {
+      setPending({ kind: "submit", form: btn.form, button: btn });
+    } else {
+      setPending({ kind: "click", event: e });
+    }
+    setAsking(true);
+  };
 
   return (
-    <HeroButton
-      type={type}
-      variant={heroVariant}
-      isDisabled={disabled}
-      className={className}
-      formAction={formAction as never}
-      name={name}
-      value={value}
-      onClick={onClick as never}
-    >
-      {children}
-    </HeroButton>
+    <>
+      <HeroButton
+        type={type}
+        variant={variant}
+        size={size}
+        isDisabled={disabled}
+        className={className}
+        formAction={formAction as never}
+        name={name}
+        value={value}
+        aria-label={ariaLabel}
+        onClick={handleClick as never}
+      >
+        {children}
+      </HeroButton>
+      {confirm ? (
+        <ConfirmDialog
+          {...confirm}
+          isOpen={asking}
+          onOpenChange={setAsking}
+          onConfirm={() => {
+            const p = pending;
+            setPending(null);
+            if (!p) return;
+            if (p.kind === "submit") {
+              if (p.form.reportValidity()) p.form.requestSubmit(p.button);
+            } else {
+              onClick?.(p.event);
+            }
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -160,7 +224,28 @@ export function Input({
   disabled,
   value,
   onChange,
+  onBlur,
+  id,
+  autoComplete,
+  "aria-invalid": ariaInvalid,
+  "aria-describedby": ariaDescribedBy,
 }: InputHTMLAttributes<HTMLInputElement>) {
+  if (type === "date") {
+    return (
+      <DateInput
+        className={className}
+        name={name}
+        required={required}
+        disabled={disabled}
+        defaultValue={defaultValue as string | undefined}
+        value={value as string | undefined}
+        min={min as string | undefined}
+        max={max as string | undefined}
+        aria-label={placeholder ?? name}
+        onChange={onChange as never}
+      />
+    );
+  }
   return (
     <HeroInput
       fullWidth
@@ -176,25 +261,55 @@ export function Input({
       disabled={disabled}
       value={value as string | number | undefined}
       onChange={onChange as never}
+      onBlur={onBlur as never}
+      id={id}
+      autoComplete={autoComplete}
+      aria-invalid={ariaInvalid}
+      aria-describedby={ariaDescribedBy}
     />
   );
 }
 
+/**
+ * HeroUI Select (≤ 8 options) or searchable ComboBox (more options).
+ * Keeps the native <select> API: <option> children, name, defaultValue,
+ * value + onChange(e.target.value) — so existing forms keep working.
+ */
 export function Select({
   className,
   children,
-  ...props
-}: SelectHTMLAttributes<HTMLSelectElement>) {
+  name,
+  value,
+  defaultValue,
+  onChange,
+  required,
+  disabled,
+  id,
+  placeholder,
+  searchable,
+  "aria-label": ariaLabel,
+  "aria-describedby": ariaDescribedBy,
+}: SelectHTMLAttributes<HTMLSelectElement> & {
+  placeholder?: string;
+  searchable?: boolean;
+}) {
   return (
-    <select
-      className={cn(
-        "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none ring-accent focus:ring-2",
-        className,
-      )}
-      {...props}
+    <AppSelect
+      className={className}
+      name={name}
+      value={value}
+      defaultValue={defaultValue}
+      onChange={onChange}
+      required={required}
+      disabled={disabled}
+      id={id}
+      placeholder={placeholder}
+      searchable={searchable}
+      aria-label={ariaLabel}
+      aria-describedby={ariaDescribedBy}
     >
       {children}
-    </select>
+    </AppSelect>
   );
 }
 
@@ -239,16 +354,38 @@ export function Field({
   label,
   children,
   error,
+  hint,
+  required,
+  errorId,
 }: {
   label: string;
   children: ReactNode;
   error?: string;
+  /** id for the error text, so inputs can point aria-describedby at it. */
+  errorId?: string;
+  /** Short help text shown in an info popover next to the label. */
+  hint?: ReactNode;
+  required?: boolean;
 }) {
   return (
     <div className="space-y-1.5">
-      <Label>{label}</Label>
+      <div className="flex items-center gap-1">
+        <Label>
+          {label}
+          {required ? <span className="ml-0.5 text-danger">*</span> : null}
+        </Label>
+        {hint ? (
+          <InfoHint title={label} className="mb-1">
+            {hint}
+          </InfoHint>
+        ) : null}
+      </div>
       {children}
-      {error ? <p className="text-xs text-danger">{error}</p> : null}
+      {error ? (
+        <p id={errorId} role="alert" className="text-xs text-danger">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -276,57 +413,100 @@ export function Badge({
   );
 }
 
+function nodeText(node: ReactNode): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(nodeText).join(" ");
+  if (isValidElement<{ children?: ReactNode }>(node)) return nodeText(node.props.children);
+  return "";
+}
+
+const UNSORTABLE_HEADERS = new Set(["", "aksi", "action", "actions", "#"]);
+
+type LegacyRow = ReactElement<{ children?: ReactNode }>;
+type LegacyItem = { id: string; cells: ReactNode[]; texts: string[] };
+
 /**
- * HeroUI Table (v3 correct compound API).
- * Accepts legacy children as <tr><td>…</td></tr> and maps to Table.Row/Cell.
+ * Table for legacy `<tr><td>…</td></tr>` children, powered by TanStack Table
+ * (via DataTable) and rendered with HeroUI. Columns sort on click (Shift+click
+ * for multi-sort); optional search, column menu, CSV export, paging, selection.
  */
 export function Table({
   headers,
   children,
   "aria-label": ariaLabel = "Data table",
+  sortable = true,
+  selectable,
+  bulkActions,
+  searchable,
+  exportFileName,
+  storageKey,
+  pageSize,
+  columnToggle = false,
 }: {
   headers: string[];
   children: ReactNode;
   "aria-label"?: string;
+  /** Click a header to sort the rows shown. Default on. */
+  sortable?: boolean;
+  /** Show checkboxes; selected row keys (the <tr key>) are passed to bulkActions. */
+  selectable?: boolean;
+  bulkActions?: (keys: string[], clear: () => void) => ReactNode;
+  searchable?: boolean;
+  exportFileName?: string;
+  storageKey?: string;
+  pageSize?: number;
+  columnToggle?: boolean;
 }) {
-  const rows = Children.toArray(children).filter(isValidElement) as ReactElement<{
-    children?: ReactNode;
-  }>[];
+  const items = useMemo<LegacyItem[]>(
+    () =>
+      (Children.toArray(children).filter(isValidElement) as LegacyRow[]).map((row, rowIndex) => {
+        const cells = (
+          Children.toArray(row.props.children).filter(isValidElement) as ReactElement<{
+            children?: ReactNode;
+          }>[]
+        ).map((c) => c.props.children);
+        const rawKey = row.key != null ? String(row.key) : `row-${rowIndex}`;
+        return {
+          id: rawKey.replace(/^\.\$/, ""),
+          cells,
+          texts: cells.map((c) => nodeText(c).replace(/\s+/g, " ").trim()),
+        };
+      }),
+    [children],
+  );
+
+  const columns = useMemo<DataColumn<LegacyItem>[]>(
+    () =>
+      headers.map((h, i) => {
+        const unsortable = UNSORTABLE_HEADERS.has(h.trim().toLowerCase());
+        return {
+          id: `col-${i}`,
+          header: h,
+          value: (r) => r.texts[i],
+          cell: (r) => r.cells[i],
+          sortable: sortable && !unsortable,
+          hideable: i > 0,
+          exportable: !unsortable,
+        };
+      }),
+    [headers, sortable],
+  );
 
   return (
-    <HeroTable>
-      <HeroTable.ScrollContainer>
-        <HeroTable.Content
-          aria-label={ariaLabel}
-          className="min-w-full"
-        >
-          <HeroTable.Header>
-            {headers.map((h, i) => (
-              <HeroTable.Column key={h} isRowHeader={i === 0}>
-                {h}
-              </HeroTable.Column>
-            ))}
-          </HeroTable.Header>
-          <HeroTable.Body>
-            {rows.map((row, rowIndex) => {
-              const cells = Children.toArray(row.props.children).filter(
-                isValidElement,
-              ) as ReactElement<{ children?: ReactNode }>[];
-              const rowId = String(row.key ?? `row-${rowIndex}`);
-              return (
-                <HeroTable.Row key={rowId} id={rowId}>
-                  {cells.map((cell, cellIndex) => (
-                    <HeroTable.Cell key={`${rowId}-${cellIndex}`}>
-                      {cell.props.children}
-                    </HeroTable.Cell>
-                  ))}
-                </HeroTable.Row>
-              );
-            })}
-          </HeroTable.Body>
-        </HeroTable.Content>
-      </HeroTable.ScrollContainer>
-    </HeroTable>
+    <DataTable
+      aria-label={ariaLabel}
+      data={items}
+      columns={columns}
+      getRowId={(r) => r.id}
+      selectable={selectable}
+      bulkActions={bulkActions}
+      searchable={searchable}
+      exportFileName={exportFileName}
+      storageKey={storageKey}
+      pageSize={pageSize}
+      columnToggle={columnToggle}
+    />
   );
 }
 
@@ -370,21 +550,24 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        "flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#0F4C75]/15 bg-[color-mix(in_srgb,#BBE1FA_12%,white)] text-center",
-        compact ? "px-4 py-8" : "px-6 py-12",
+        "flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface text-center",
+        compact ? "px-4 py-8" : "px-6 py-14",
         className,
       )}
     >
-      <div
-        className={cn(
-          "mb-3 flex items-center justify-center rounded-2xl bg-white text-[#0F4C75] shadow-sm ring-1 ring-[#0F4C75]/10",
-          compact ? "size-10" : "size-12",
-        )}
-      >
-        <Icon className={compact ? "size-5" : "size-6"} strokeWidth={1.75} />
+      <div className="relative mb-4">
+        <div className="absolute inset-0 -m-3 rounded-full bg-[#BBE1FA]/40 blur-xl" />
+        <div
+          className={cn(
+            "relative flex items-center justify-center rounded-2xl bg-gradient-to-b from-white to-[#EEF5FB] text-[#0F4C75] shadow-[0_2px_6px_rgba(15,76,117,0.10)] ring-1 ring-[#0F4C75]/10",
+            compact ? "size-11" : "size-14",
+          )}
+        >
+          <Icon className={compact ? "size-5" : "size-6"} strokeWidth={1.75} />
+        </div>
       </div>
       {heading ? (
-        <p className="text-sm font-semibold text-[#0F4C75]">{heading}</p>
+        <p className="text-[15px] font-semibold text-foreground">{heading}</p>
       ) : null}
       <p
         className={cn(
@@ -415,22 +598,20 @@ export function StatCard({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-2xl border border-border/70 bg-surface/95 p-4 shadow-[0_2px_8px_rgba(15,76,117,0.05)]",
+        "group relative overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-[var(--surface-shadow)] transition hover:-translate-y-0.5 hover:border-[#3282B8]/30 hover:shadow-[0_8px_24px_-8px_rgba(15,76,117,0.18)] md:p-5",
         className,
       )}
     >
-      <div className="pointer-events-none absolute -right-4 -top-4 size-16 rounded-full bg-[#BBE1FA]/25 blur-2xl" />
+      <div className="pointer-events-none absolute -right-6 -top-6 size-20 rounded-full bg-[#BBE1FA]/30 blur-2xl transition group-hover:bg-[#BBE1FA]/50" />
       <div className="relative flex items-start justify-between gap-2">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-          {label}
-        </p>
+        <p className="text-[13px] font-medium text-muted">{label}</p>
         {Icon ? (
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[#E8F4FC] text-[#0F4C75]">
-            <Icon className="size-4" />
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#E8F2FA] to-[#D6EAF8] text-[#0F4C75] ring-1 ring-[#0F4C75]/5">
+            <Icon className="size-[18px]" />
           </div>
         ) : null}
       </div>
-      <p className="relative mt-2 text-2xl font-semibold tracking-tight text-[#0F4C75] tabular-nums">
+      <p className="relative mt-1.5 text-[1.65rem] font-semibold leading-tight tracking-[-0.02em] text-foreground tabular-nums">
         {value}
       </p>
       {hint ? (
@@ -462,7 +643,7 @@ export function SectionLabel({
 }) {
   return (
     <div className="mb-3 flex items-center justify-between gap-3">
-      <h2 className="text-sm font-semibold tracking-tight text-[#0F4C75]">
+      <h2 className="text-[15px] font-semibold tracking-tight text-foreground">
         {children}
       </h2>
       {action}
@@ -674,6 +855,75 @@ export function LoadingBlock({
             <Skeleton className="h-3 flex-1 rounded-md" />
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** Route-level skeleton: header, stat cards and a table — shown while a page loads. */
+export function PageSkeleton({ stats = 4, rows = 6 }: { stats?: number; rows?: number }) {
+  return (
+    <div className="space-y-6" aria-busy="true" aria-label="Memuat halaman">
+      <div className="space-y-2">
+        <Skeleton className="h-8 w-56 rounded-lg" />
+        <Skeleton className="h-4 w-80 max-w-full rounded-md" />
+      </div>
+      {stats > 0 ? (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {Array.from({ length: stats }, (_, i) => (
+            <div key={i} className="rounded-2xl border border-border bg-surface p-5">
+              <div className="flex items-start justify-between">
+                <Skeleton className="h-3.5 w-24 rounded-md" />
+                <Skeleton className="size-9 rounded-xl" />
+              </div>
+              <Skeleton className="mt-3 h-7 w-32 rounded-md" />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <div className="overflow-hidden rounded-2xl border border-border bg-surface">
+        <div className="border-b border-separator p-4">
+          <Skeleton className="h-4 w-40 rounded-md" />
+        </div>
+        {Array.from({ length: rows }, (_, i) => (
+          <div key={i} className="flex items-center gap-4 border-b border-separator px-4 py-3.5 last:border-0">
+            <Skeleton className="h-3.5 w-24 rounded-md" />
+            <Skeleton className="h-3.5 w-1/4 rounded-md" />
+            <Skeleton className="h-3.5 flex-1 rounded-md" />
+            <Skeleton className="h-6 w-16 rounded-full" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Dashboard skeleton: KPI tiles, two chart panels and a list. */
+export function DashboardSkeleton() {
+  return (
+    <div className="space-y-6" aria-busy="true" aria-label="Memuat dashboard">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="rounded-2xl border border-border bg-surface p-5">
+            <Skeleton className="h-3.5 w-24 rounded-md" />
+            <Skeleton className="mt-3 h-7 w-32 rounded-md" />
+            <Skeleton className="mt-2 h-3 w-20 rounded-md" />
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="rounded-2xl border border-border bg-surface p-5 lg:col-span-2">
+          <Skeleton className="h-4 w-40 rounded-md" />
+          <div className="mt-6 flex h-48 items-end gap-3">
+            {[40, 65, 50, 80, 55, 90, 70, 60].map((h, i) => (
+              <Skeleton key={i} className="flex-1 rounded-t-md" style={{ height: `${h}%` }} />
+            ))}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-border bg-surface p-5">
+          <Skeleton className="h-4 w-32 rounded-md" />
+          <Skeleton className="mx-auto mt-6 size-36 rounded-full" />
+        </div>
       </div>
     </div>
   );

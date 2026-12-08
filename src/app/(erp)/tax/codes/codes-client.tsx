@@ -175,14 +175,15 @@ export function TaxCodesClient() {
                 className="space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const form = e.currentTarget;
                   mutation.mutate(
                     {
                       action: "create_code",
-                      ...formToObject(e.currentTarget),
+                      ...formToObject(form),
                     },
                     {
                       onSuccess: () => {
-                        e.currentTarget.reset();
+                        form.reset();
                         setFormMode("none");
                       },
                     },

@@ -7,11 +7,12 @@ import {
   Card,
   EmptyState,
   Field,
+  FilterChips,
   FormGrid,
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
+  SearchInput,
   Select,
   StatCard,
   Table,
@@ -21,7 +22,6 @@ import {
   useOpeningStockMutation,
   useStockQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formToObject } from "@/lib/api-client";
 import { formatIdr, qty } from "@/lib/money";
 import { cn } from "@/lib/cn";
@@ -30,7 +30,6 @@ import {
   Boxes,
   Package,
   Plus,
-  Search,
   Warehouse,
 } from "lucide-react";
 
@@ -51,49 +50,6 @@ type BalanceRow = {
   isLow: boolean;
   isZero: boolean;
 };
-
-function FilterChips<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  options: Array<{ id: T; label: string; count?: number }>;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((o) => {
-        const active = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onChange(o.id)}
-            className={cn(
-              "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-              active
-                ? "border-[#0F4C75] bg-[#0F4C75] text-white"
-                : "border-border/70 bg-white text-muted hover:border-[#0F4C75]/30 hover:text-[#0F4C75]",
-            )}
-          >
-            {o.label}
-            {typeof o.count === "number" ? (
-              <span
-                className={cn(
-                  "ml-1.5 tabular-nums",
-                  active ? "text-white/80" : "text-muted",
-                )}
-              >
-                {o.count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 export function StockClient() {
   const query = useStockQuery();
@@ -151,9 +107,7 @@ export function StockClient() {
     });
   }, [enriched, filter, search]);
 
-  const balancesPage = useClientPage(filtered, 20);
-  const movementsPage = useClientPage(data?.movements ?? [], 20);
-
+    
   return (
     <ListPageShell>
       <PageHeader
@@ -211,10 +165,11 @@ export function StockClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const body = formToObject(e.currentTarget);
+                    const form = e.currentTarget;
+                    const body = formToObject(form);
                     opening.mutate(body, {
                       onSuccess: () => {
-                        e.currentTarget.reset();
+                        form.reset();
                         setShowOpening(false);
                       },
                     });
@@ -290,7 +245,6 @@ export function StockClient() {
                   value={filter}
                   onChange={(v) => {
                     setFilter(v);
-                    balancesPage.setPage(1);
                   }}
                   options={[
                     {
@@ -315,21 +269,17 @@ export function StockClient() {
                     },
                   ]}
                 />
-                <div className="relative w-full sm:max-w-xs">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
-                  <Input
-                    className="pl-8"
-                    placeholder="Cari SKU, nama, gudang..."
-                    value={search}
-                    onChange={(e) => {
-                      setSearch(e.target.value);
-                      balancesPage.setPage(1);
-                    }}
-                  />
-                </div>
+                <SearchInput
+                  className="w-full sm:max-w-xs"
+                  placeholder="Cari SKU, nama, gudang..."
+                  value={search}
+                  onChange={(v) => {
+                    setSearch(v);
+                  }}
+                />
               </div>
 
-              {balancesPage.total === 0 ? (
+              {filtered.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Boxes}
@@ -357,7 +307,7 @@ export function StockClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="stock-balances" exportFileName="stock-balances"
                     headers={[
                       "SKU",
                       "Produk",
@@ -368,7 +318,7 @@ export function StockClient() {
                       "Avg cost",
                     ]}
                   >
-                    {balancesPage.items.map((b) => (
+                    {filtered.map((b) => (
                       <tr
                         key={b.id}
                         className={cn(
@@ -411,19 +361,12 @@ export function StockClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={balancesPage.page}
-                    totalPages={balancesPage.totalPages}
-                    total={balancesPage.total}
-                    limit={balancesPage.limit}
-                    onPageChange={balancesPage.setPage}
-                  />
                 </>
               )}
             </Card>
 
-            <Card title={`Mutasi terbaru (${movementsPage.total})`}>
-              {movementsPage.total === 0 ? (
+            <Card title={`Mutasi terbaru (${(data?.movements ?? []).length})`}>
+              {(data?.movements ?? []).length === 0 ? (
                 <EmptyState
                   compact
                   icon={Boxes}
@@ -432,10 +375,10 @@ export function StockClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="stock-movements" exportFileName="stock-movements"
                     headers={["Waktu", "Tipe", "SKU", "Gudang", "Qty", "Ref"]}
                   >
-                    {movementsPage.items.map((m) => (
+                    {(data?.movements ?? []).map((m) => (
                       <tr key={m.id}>
                         <td className="px-3 py-2 text-xs text-muted">
                           {m.postedAt.slice(0, 16).replace("T", " ")}
@@ -456,13 +399,6 @@ export function StockClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={movementsPage.page}
-                    totalPages={movementsPage.totalPages}
-                    total={movementsPage.total}
-                    limit={movementsPage.limit}
-                    onPageChange={movementsPage.setPage}
-                  />
                 </>
               )}
             </Card>

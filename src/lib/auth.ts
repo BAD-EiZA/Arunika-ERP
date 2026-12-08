@@ -27,7 +27,7 @@ export type TenantContext = {
 const COMPANY_COOKIE = "arunika_company_id";
 
 export async function getSessionUser(): Promise<SessionUser | null> {
-  if (process.env.MOCK_AUTH === "true") {
+  if (process.env.NODE_ENV === "development" && process.env.MOCK_AUTH === "true") {
     const email = process.env.MOCK_USER_EMAIL || "owner@arunika.local";
     const name = process.env.MOCK_USER_NAME || "Owner Demo";
     let user = await prisma.user.findUnique({ where: { email } });
@@ -42,6 +42,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
         },
       });
     }
+    if (!user.isActive || user.kindeUserId !== `mock_${email}`) return null;
     return {
       id: user.id,
       email: user.email,
@@ -55,16 +56,20 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     const { getKindeServerSession } = await import(
       "@kinde-oss/kinde-auth-nextjs/server"
     );
-    const { getUser, isAuthenticated } = getKindeServerSession();
+    const session = getKindeServerSession();
+    const { getUser, isAuthenticated } = session;
     if (!(await isAuthenticated())) return null;
     const kindeUser = await getUser();
     if (!kindeUser?.id || !kindeUser.email) return null;
 
-    let user = await prisma.user.findFirst({
-      where: {
-        OR: [{ kindeUserId: kindeUser.id }, { email: kindeUser.email }],
-      },
-    });
+    let user = await prisma.user.findUnique({ where: { kindeUserId: kindeUser.id } });
+    if (!user) {
+      // Bootstrap by email only with a provider-verified address and subject.
+      const claims = await session.getIdToken();
+      if (claims?.email_verified !== true || claims.sub !== kindeUser.id || claims.email !== kindeUser.email) return null;
+      user = await prisma.user.findUnique({ where: { email: kindeUser.email } });
+      if (user && (!user.isActive || user.kindeUserId)) return null;
+    }
 
     if (!user) {
       user = await prisma.user.create({
@@ -80,14 +85,16 @@ export async function getSessionUser(): Promise<SessionUser | null> {
         },
       });
     } else if (!user.kindeUserId) {
-      user = await prisma.user.update({
-        where: { id: user.id },
+      const result = await prisma.user.updateMany({
+        where: { id: user.id, kindeUserId: null, isActive: true },
         data: {
           kindeUserId: kindeUser.id,
           lastLoginAt: new Date(),
           avatarUrl: kindeUser.picture ?? user.avatarUrl,
         },
       });
+      if (result.count !== 1) return null;
+      user = { ...user, kindeUserId: kindeUser.id };
     }
 
     if (!user.isActive) return null;
@@ -138,7 +145,8 @@ export async function getTenantContext(
   const activeCompanyId = companyId ?? (await getActiveCompanyId());
 
   const memberships = await prisma.membership.findMany({
-    where: { userId: user.id, status: "ACTIVE" },
+    where: { userId: user.id, status: "ACTIVE", company: { isActive: true } },
+    orderBy: [{ joinedAt: "asc" }, { id: "asc" }],
     include: {
       role: { include: { permissions: { include: { permission: true } } } },
       branchAccess: true,
@@ -150,13 +158,16 @@ export async function getTenantContext(
   if (memberships.length === 0) return null;
 
   const membership =
-    memberships.find((m) => m.companyId === activeCompanyId) ?? memberships[0];
+    activeCompanyId === null ? memberships[0] : memberships.find((m) => m.companyId === activeCompanyId);
 
-  if (!membership.company.isActive) return null;
+  if (!membership?.company.isActive) return null;
 
   let permissions: Set<string> | "*";
-  const roleMap = ROLE_PERMISSIONS[membership.role.code];
-  if (roleMap === "*" || membership.role.code === "OWNER") {
+  // System-role grants are fixed in code; custom roles use stored grants.
+  const roleMap = membership.role.isSystem && Object.hasOwn(ROLE_PERMISSIONS, membership.role.code)
+    ? ROLE_PERMISSIONS[membership.role.code]
+    : undefined;
+  if (roleMap === "*") {
     permissions = "*";
   } else if (roleMap) {
     permissions = new Set(roleMap);

@@ -61,6 +61,7 @@ export function QueryBoundary({
   emptyAction,
   emptyIcon,
   loadingLabel,
+  loadingFallback,
   children,
 }: {
   isLoading: boolean;
@@ -73,9 +74,11 @@ export function QueryBoundary({
   emptyAction?: ReactNode;
   emptyIcon?: LucideIcon;
   loadingLabel?: string;
+  /** Custom skeleton shown instead of the default loading card. */
+  loadingFallback?: ReactNode;
   children: ReactNode;
 }) {
-  if (isLoading) return <QueryLoading label={loadingLabel} />;
+  if (isLoading) return loadingFallback ?? <QueryLoading label={loadingLabel} />;
   if (isError) {
     return (
       <QueryError

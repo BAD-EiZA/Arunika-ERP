@@ -1,5 +1,6 @@
-import { requireTenant } from "@/lib/auth";
+import { requirePermission, requireTenant } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
+import { validationError } from "@/lib/errors";
 import {
   flushEmailOutbox,
   listNotifications,
@@ -37,13 +38,15 @@ export async function POST(req: Request) {
     };
 
     if (body.action === "read") {
-      await markNotificationRead(String(body.id ?? ""), ctx.user.id);
+      await markNotificationRead(String(body.id ?? ""), ctx.user.id, ctx.companyId);
       return { ok: true };
     }
     if (body.action === "flush_email") {
-      return flushEmailOutbox();
+      await requirePermission("settings:manage", ctx.companyId);
+      return flushEmailOutbox(ctx.companyId);
     }
 
+    if (body.action !== "test") throw validationError("Action tidak dikenal");
     const n = await notifyUser({
       companyId: ctx.companyId,
       userId: ctx.user.id,

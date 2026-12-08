@@ -1,5 +1,9 @@
+import { createHash, randomBytes } from "node:crypto";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { notFound, unauthorized, validationError } from "@/lib/errors";
+
+const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export async function createPortalToken(input: {
   companyId: string;
@@ -8,14 +12,23 @@ export async function createPortalToken(input: {
   partnerEmail: string;
   daysValid?: number;
 }) {
-  if (!input.partnerEmail.includes("@")) {
-    throw validationError("Email portal tidak valid");
+  if (!z.email().safeParse(input.partnerEmail).success ||
+      (input.portalType !== "CUSTOMER" && input.portalType !== "SUPPLIER") ||
+      !z.number().int().min(1).max(90).safeParse(input.daysValid ?? 30).success) {
+    throw validationError("Input portal tidak valid");
   }
+  const where = { id: input.partnerId, companyId: input.companyId, isArchived: false };
+  const partner = input.portalType === "CUSTOMER"
+    ? await prisma.customer.findFirst({ where, select: { id: true } })
+    : await prisma.supplier.findFirst({ where, select: { id: true } });
+  if (!partner) throw notFound("Mitra tidak ditemukan");
+  const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date();
   expiresAt.setUTCDate(expiresAt.getUTCDate() + (input.daysValid ?? 30));
 
-  return prisma.portalToken.create({
+  const row = await prisma.portalToken.create({
     data: {
+      token: digest(token),
       companyId: input.companyId,
       portalType: input.portalType,
       partnerId: input.partnerId,
@@ -24,15 +37,17 @@ export async function createPortalToken(input: {
       isActive: true,
     },
   });
+  return { id: row.id, expiresAt: row.expiresAt, token };
 }
 
 export async function resolvePortalToken(token: string) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw unauthorized("Token portal tidak valid");
   const row = await prisma.portalToken.findFirst({
-    where: { token, isActive: true },
+    where: { token: digest(token), isActive: true, company: { isActive: true } },
     include: { company: true },
   });
-  if (!row) throw unauthorized("Token portal tidak valid");
-  if (row.expiresAt < new Date()) throw unauthorized("Token portal kedaluwarsa");
+  if (!row || !["CUSTOMER", "SUPPLIER"].includes(row.portalType)) throw unauthorized("Token portal tidak valid");
+  if (row.expiresAt <= new Date()) throw unauthorized("Token portal kedaluwarsa");
 
   await prisma.portalToken.update({
     where: { id: row.id },
@@ -44,7 +59,7 @@ export async function resolvePortalToken(token: string) {
 
 export async function getCustomerPortalData(companyId: string, customerId: string) {
   const customer = await prisma.customer.findFirst({
-    where: { id: customerId, companyId },
+    where: { id: customerId, companyId, isArchived: false },
   });
   if (!customer) throw notFound("Pelanggan tidak ditemukan");
 
@@ -97,7 +112,7 @@ export async function getCustomerPortalData(companyId: string, customerId: strin
 
 export async function getSupplierPortalData(companyId: string, supplierId: string) {
   const supplier = await prisma.supplier.findFirst({
-    where: { id: supplierId, companyId },
+    where: { id: supplierId, companyId, isArchived: false },
   });
   if (!supplier) throw notFound("Pemasok tidak ditemukan");
 

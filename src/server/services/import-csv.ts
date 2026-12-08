@@ -4,12 +4,7 @@ import { createCustomer, createProduct, createSupplier } from "@/server/services
 import { postStockMovement } from "@/server/services/inventory";
 
 function parseCsv(text: string): string[][] {
-  const lines = text
-    .replaceAll("\r\n", "\n")
-    .replaceAll("\r", "\n")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
   return lines.map((line) => {
     const cols: string[] = [];
     let cur = "";
@@ -54,6 +49,7 @@ export async function importProductsCsv(companyId: string, csv: string) {
   const result = { created: 0, errors: [] as string[] };
   for (let r = 0; r < data.length; r++) {
     const row = data[r];
+    if (row.every((value) => !value)) continue;
     try {
       let unitId = unit.id;
       if (iUnit >= 0 && row[iUnit]) {
@@ -100,6 +96,7 @@ export async function importCustomersCsv(companyId: string, csv: string) {
   const result = { created: 0, errors: [] as string[] };
   for (let r = 0; r < data.length; r++) {
     const row = data[r];
+    if (row.every((value) => !value)) continue;
     try {
       await createCustomer({
         companyId,
@@ -129,6 +126,7 @@ export async function importSuppliersCsv(companyId: string, csv: string) {
   const result = { created: 0, errors: [] as string[] };
   for (let r = 0; r < data.length; r++) {
     const row = data[r];
+    if (row.every((value) => !value)) continue;
     try {
       await createSupplier({
         companyId,
@@ -165,6 +163,7 @@ export async function importOpeningStockCsv(
   const result = { created: 0, errors: [] as string[] };
   for (let r = 0; r < data.length; r++) {
     const row = data[r];
+    if (row.every((value) => !value)) continue;
     try {
       const product = await prisma.product.findFirst({
         where: { companyId, sku: row[iSku] },

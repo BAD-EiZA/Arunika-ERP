@@ -1,4 +1,6 @@
-import { requireTenant } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
+import { jsonError } from "@/lib/api-route";
+import type { PermissionCode } from "@/lib/permissions";
 import { prisma } from "@/lib/db";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
@@ -11,8 +13,16 @@ export async function GET(
   ctx: { params: Promise<{ type: string; id: string }> },
 ) {
   try {
-    const tenant = await requireTenant();
     const { type, id } = await ctx.params;
+    const viewPermissions: Record<string, PermissionCode> = {
+      invoice: "invoice:view",
+      po: "purchase_order:view",
+      so: "sales_order:view",
+      do: "delivery_order:view",
+    };
+    const permission = Object.hasOwn(viewPermissions, type) ? viewPermissions[type] : undefined;
+    if (!permission) return new Response("Unknown type", { status: 400 });
+    const tenant = await requirePermission(permission);
     const company = await prisma.company.findUnique({
       where: { id: tenant.companyId },
     });
@@ -129,9 +139,6 @@ export async function GET(
       },
     });
   } catch (error) {
-    return new Response(
-      error instanceof Error ? error.message : "PDF error",
-      { status: 400 },
-    );
+    return jsonError(error);
   }
 }

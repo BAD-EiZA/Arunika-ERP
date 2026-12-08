@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
@@ -11,13 +11,11 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
 } from "@/components/ui";
 import { MutationError, QueryBoundary } from "@/components/query-state";
-import { useClientPage } from "@/hooks/use-client-page";
 import { apiGet, apiPost, formToObject } from "@/lib/api-client";
 import {
   Boxes,
@@ -34,6 +32,7 @@ type WmsData = {
     code: string;
     name: string;
     aisle: string | null;
+    isActive?: boolean;
   }>;
   balances: Array<{
     id: string;
@@ -63,11 +62,14 @@ export function WmsClient() {
   const data = query.data;
   const [formMode, setFormMode] = useState<FormMode>("none");
 
+  const [selectedWarehouse, setSelectedWarehouse] = useState("");
+  const [moveAction, setMoveAction] = useState<"putaway" | "pick">("putaway");
+  const movePending = useRef(false);
+  const warehouseId = selectedWarehouse || data?.warehouses[0]?.id || "";
   const bins = data?.bins ?? [];
+  const eligibleBins = bins.filter((bin) => bin.warehouseId === warehouseId && bin.isActive !== false);
   const balances = data?.balances ?? [];
-  const binsPage = useClientPage(bins, 20);
-  const balancesPage = useClientPage(balances, 20);
-
+    
   const stats = useMemo(() => {
     let qty = 0;
     for (const b of balances) {
@@ -95,6 +97,7 @@ export function WmsClient() {
             <Button
               type="button"
               variant={formMode === "move" ? "primary" : "secondary"}
+              disabled={mutation.isPending}
               onClick={() => toggle("move")}
             >
               <Package className="mr-1.5 size-4" />
@@ -103,6 +106,7 @@ export function WmsClient() {
             <Button
               type="button"
               variant={formMode === "bin" ? "secondary" : "primary"}
+              disabled={mutation.isPending}
               onClick={() => toggle("bin")}
             >
               <Plus className="mr-1.5 size-4" />
@@ -145,14 +149,15 @@ export function WmsClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const form = e.currentTarget;
                     mutation.mutate(
                       {
                         action: "bin",
-                        ...formToObject(e.currentTarget),
+                        ...formToObject(form),
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -221,21 +226,38 @@ export function WmsClient() {
                 ) : (
                   <form
                     className="space-y-3"
-                    onSubmit={(e) => {
+                    onSubmit={async (e) => {
                       e.preventDefault();
-                      const body = formToObject(e.currentTarget);
-                      mutation.mutate(
-                        { action: "putaway", ...body },
-                        { onSuccess: () => setFormMode("none") },
-                      );
+                      const form = e.currentTarget;
+                      if (movePending.current || mutation.isPending || !form.reportValidity()) return;
+                      const body = formToObject(form);
+                      if (!eligibleBins.some((bin) => bin.id === body.binId) || !body.productId) return;
+                      movePending.current = true;
+                      try {
+                        await mutation.mutateAsync({ ...body, action: moveAction });
+                        setFormMode("none");
+                      } catch {
+                        // MutationError displays the error; leave the entered values in place.
+                      } finally {
+                        movePending.current = false;
+                      }
                     }}
                   >
+                    <p className="text-sm text-muted">Pick mengeluarkan stok dari bin, bukan mengirim barang atau mengurangi stok gudang.</p>
                     <FormGrid>
+                      <Field label="Operasi">
+                        <Select value={moveAction} onChange={(e) => setMoveAction(e.target.value === "pick" ? "pick" : "putaway")} disabled={mutation.isPending}>
+                          <option value="putaway">Putaway</option>
+                          <option value="pick">Pick</option>
+                        </Select>
+                      </Field>
                       <Field label="Gudang">
                         <Select
                           name="warehouseId"
                           required
-                          defaultValue={data.warehouses[0]?.id}
+                          value={warehouseId}
+                          onChange={(e) => setSelectedWarehouse(e.target.value)}
+                          disabled={mutation.isPending}
                         >
                           {data.warehouses.map((w) => (
                             <option key={w.id} value={w.id}>
@@ -245,8 +267,9 @@ export function WmsClient() {
                         </Select>
                       </Field>
                       <Field label="Bin">
-                        <Select name="binId" required>
-                          {data.bins.map((b) => (
+                        <Select key={warehouseId} name="binId" required disabled={mutation.isPending}>
+                          <option value="">Pilih bin</option>
+                          {eligibleBins.map((b) => (
                             <option key={b.id} value={b.id}>
                               {b.code}
                             </option>
@@ -254,7 +277,8 @@ export function WmsClient() {
                         </Select>
                       </Field>
                       <Field label="Produk">
-                        <Select name="productId" required>
+                        <Select name="productId" required disabled={mutation.isPending}>
+                          <option value="">Pilih produk</option>
                           {data.products.map((p) => (
                             <option key={p.id} value={p.id}>
                               {p.sku}
@@ -267,36 +291,22 @@ export function WmsClient() {
                           name="quantity"
                           type="number"
                           step="0.0001"
+                          min="0.0001"
+                          disabled={mutation.isPending}
                           required
                         />
                       </Field>
                     </FormGrid>
+                    {!eligibleBins.length ? <p className="text-sm text-muted">Tidak ada bin aktif di gudang ini.</p> : null}
                     <MutationError error={mutation.error} />
                     <div className="flex flex-wrap gap-2">
-                      <Button type="submit" disabled={mutation.isPending}>
-                        Putaway
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={mutation.isPending}
-                        onClick={() => {
-                          const binId = data.bins[0]?.id;
-                          const productId = data.products[0]?.id;
-                          if (!binId || !productId) return;
-                          mutation.mutate({
-                            action: "pick",
-                            binId,
-                            productId,
-                            quantity: 1,
-                          });
-                        }}
-                      >
-                        Pick 1 (bin pertama)
+                      <Button type="submit" disabled={mutation.isPending || !eligibleBins.length || !data.products.length}>
+                        {moveAction === "pick" ? "Pick" : "Putaway"}
                       </Button>
                       <Button
                         type="button"
                         variant="ghost"
+                        disabled={mutation.isPending}
                         onClick={() => setFormMode("none")}
                       >
                         Batal
@@ -307,8 +317,8 @@ export function WmsClient() {
               </Card>
             ) : null}
 
-            <Card title={`Bin (${binsPage.total})`}>
-              {binsPage.total === 0 ? (
+            <Card title={`Bin (${bins.length})`}>
+              {bins.length === 0 ? (
                 <EmptyState
                   compact
                   icon={MapPin}
@@ -327,8 +337,8 @@ export function WmsClient() {
                 />
               ) : (
                 <>
-                  <Table headers={["Kode", "Nama", "Aisle"]}>
-                    {binsPage.items.map((b) => (
+                  <Table pageSize={20} searchable columnToggle storageKey="wms-bins" exportFileName="wms-bins" headers={["Kode", "Nama", "Aisle"]}>
+                    {bins.map((b) => (
                       <tr key={b.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {b.code}
@@ -338,19 +348,12 @@ export function WmsClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={binsPage.page}
-                    totalPages={binsPage.totalPages}
-                    total={binsPage.total}
-                    limit={binsPage.limit}
-                    onPageChange={binsPage.setPage}
-                  />
                 </>
               )}
             </Card>
 
-            <Card title={`Saldo bin (${balancesPage.total})`}>
-              {balancesPage.total === 0 ? (
+            <Card title={`Saldo bin (${balances.length})`}>
+              {balances.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Boxes}
@@ -370,8 +373,8 @@ export function WmsClient() {
                 />
               ) : (
                 <>
-                  <Table headers={["Bin", "SKU", "Qty"]}>
-                    {balancesPage.items.map((b) => (
+                  <Table pageSize={20} searchable columnToggle storageKey="wms-balances" exportFileName="wms-balances" headers={["Bin", "SKU", "Qty"]}>
+                    {balances.map((b) => (
                       <tr key={b.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {b.binCode}
@@ -383,13 +386,6 @@ export function WmsClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={balancesPage.page}
-                    totalPages={balancesPage.totalPages}
-                    total={balancesPage.total}
-                    limit={balancesPage.limit}
-                    onPageChange={balancesPage.setPage}
-                  />
                 </>
               )}
             </Card>

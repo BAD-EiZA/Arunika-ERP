@@ -1,6 +1,15 @@
 import { prisma } from "@/lib/db";
 import { conflict, notFound, validationError } from "@/lib/errors";
 import { qty, toPrismaDecimal } from "@/lib/money";
+import { lockStock } from "@/server/services/inventory";
+
+function rethrowWriteConflict(error: unknown): never {
+  // ponytail: No retry; callers can retry after concurrent writes or duplicate bin creation.
+  if (error && typeof error === "object" && "code" in error && (error.code === "P2034" || error.code === "P2002")) {
+    throw conflict("Stok bin berubah, coba lagi");
+  }
+  throw error;
+}
 
 export async function createWarehouseBin(input: {
   companyId: string;
@@ -32,6 +41,19 @@ export async function createWarehouseBin(input: {
   });
 }
 
+function parseQty(value: string | number, message: string) {
+  let q: ReturnType<typeof qty>;
+  try {
+    q = qty(value);
+  } catch {
+    throw validationError(message);
+  }
+  if (!q.isFinite() || q.lte(0) || q.gte("1e14") || q.decimalPlaces() > 4) {
+    throw validationError(message);
+  }
+  return q;
+}
+
 export async function putawayToBin(input: {
   companyId: string;
   warehouseId: string;
@@ -39,89 +61,110 @@ export async function putawayToBin(input: {
   productId: string;
   quantity: string | number;
 }) {
-  const q = qty(input.quantity);
-  if (q.lte(0)) throw validationError("Qty putaway harus > 0");
+  const q = parseQty(input.quantity, "Qty putaway harus > 0 dan maksimal 4 desimal");
 
-  const bin = await prisma.warehouseBin.findFirst({
-    where: {
-      id: input.binId,
-      companyId: input.companyId,
-      warehouseId: input.warehouseId,
-      isActive: true,
-    },
-  });
-  if (!bin) throw notFound("Bin tidak ditemukan");
+  // ReadCommitted lets balance reads see the previous lock holder's committed writes.
+  return prisma.$transaction(async (tx) => {
+    await lockStock(tx, input.companyId, input.productId);
+    const bin = await tx.warehouseBin.findFirst({
+      where: {
+        id: input.binId,
+        companyId: input.companyId,
+        warehouseId: input.warehouseId,
+        isActive: true,
+      },
+    });
+    if (!bin) throw notFound("Bin tidak ditemukan");
 
-  const balance = await prisma.stockBalance.findUnique({
-    where: {
-      warehouseId_productId: {
+    const balance = await tx.stockBalance.findUnique({
+      where: {
+        companyId: input.companyId,
+        warehouseId_productId: {
+          warehouseId: input.warehouseId,
+          productId: input.productId,
+        },
+      },
+    });
+    const onHand = qty(balance?.quantityOnHand ?? 0);
+    const binTotal = await tx.stockBinBalance.aggregate({
+      where: {
+        companyId: input.companyId,
         warehouseId: input.warehouseId,
         productId: input.productId,
       },
-    },
-  });
-  const onHand = qty(balance?.quantityOnHand ?? 0);
-  const binTotal = await prisma.stockBinBalance.aggregate({
-    where: {
-      companyId: input.companyId,
-      warehouseId: input.warehouseId,
-      productId: input.productId,
-    },
-    _sum: { quantity: true },
-  });
-  const allocated = qty(binTotal._sum.quantity ?? 0);
-  if (allocated.plus(q).gt(onHand)) {
-    throw conflict("Qty bin melebihi stok gudang");
-  }
+      _sum: { quantity: true },
+    });
+    const allocated = qty(binTotal._sum.quantity ?? 0);
+    if (allocated.plus(q).gt(onHand)) {
+      throw conflict("Qty bin melebihi stok gudang");
+    }
 
-  const existing = await prisma.stockBinBalance.findUnique({
-    where: {
-      binId_productId: {
+    const existing = await tx.stockBinBalance.findUnique({
+      where: {
+        binId_productId: {
+          binId: input.binId,
+          productId: input.productId,
+        },
+      },
+    });
+
+    if (existing) {
+      return tx.stockBinBalance.update({
+        where: { id: existing.id },
+        data: { quantity: { increment: toPrismaDecimal(q) } },
+      });
+    }
+
+    return tx.stockBinBalance.create({
+      data: {
+        companyId: input.companyId,
+        warehouseId: input.warehouseId,
         binId: input.binId,
         productId: input.productId,
+        quantity: toPrismaDecimal(q),
       },
-    },
-  });
-
-  if (existing) {
-    return prisma.stockBinBalance.update({
-      where: { id: existing.id },
-      data: { quantity: toPrismaDecimal(qty(existing.quantity).plus(q)) },
     });
-  }
-
-  return prisma.stockBinBalance.create({
-    data: {
-      companyId: input.companyId,
-      warehouseId: input.warehouseId,
-      binId: input.binId,
-      productId: input.productId,
-      quantity: toPrismaDecimal(q),
-    },
-  });
+  }, { isolationLevel: "ReadCommitted" }).catch(rethrowWriteConflict);
 }
 
 export async function pickFromBin(input: {
   companyId: string;
+  warehouseId?: string;
   binId: string;
   productId: string;
   quantity: string | number;
 }) {
-  const q = qty(input.quantity);
-  if (q.lte(0)) throw validationError("Qty pick harus > 0");
-  const existing = await prisma.stockBinBalance.findUnique({
-    where: {
-      binId_productId: {
+  const q = parseQty(input.quantity, "Qty pick harus > 0 dan maksimal 4 desimal");
+  return prisma.$transaction(async (tx) => {
+    await lockStock(tx, input.companyId, input.productId);
+    const existing = await tx.stockBinBalance.findFirst({
+      where: {
+        companyId: input.companyId,
         binId: input.binId,
         productId: input.productId,
+        ...(input.warehouseId ? { warehouseId: input.warehouseId } : {}),
+        bin: { companyId: input.companyId, isActive: true },
       },
-    },
-  });
-  if (!existing || qty(existing.quantity).lt(q)) {
-    throw conflict("Stok bin tidak cukup");
-  }
-  return prisma.stockBinBalance.update({
-    where: { id: existing.id },
-    data: { quantity: toPrismaDecimal(qty(existing.quantity).minus(q)) },
-  });
+    });
+    if (!existing || qty(existing.quantity).lt(q)) {
+      throw conflict("Stok bin tidak cukup");
+    }
+    // Bin stock is a location view of warehouse stock; never pick more than the warehouse physically holds.
+    const balance = await tx.stockBalance.findUnique({
+      where: {
+        companyId: input.companyId,
+        warehouseId_productId: {
+          warehouseId: existing.warehouseId,
+          productId: input.productId,
+        },
+      },
+    });
+    if (qty(balance?.quantityOnHand ?? 0).lt(q)) {
+      throw conflict("Stok gudang tidak mencukupi untuk pick");
+    }
+    return tx.stockBinBalance.update({
+      where: { id: existing.id },
+      data: { quantity: { decrement: toPrismaDecimal(q) } },
+    });
+  }, { isolationLevel: "ReadCommitted" }).catch(rethrowWriteConflict);
 }

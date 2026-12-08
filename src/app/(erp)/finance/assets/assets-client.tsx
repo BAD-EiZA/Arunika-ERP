@@ -11,7 +11,6 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   StatCard,
   Table,
 } from "@/components/ui";
@@ -20,7 +19,6 @@ import {
   useFinanceAssetMutation,
   useFinanceAssetsQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formToObject } from "@/lib/api-client";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
@@ -46,8 +44,7 @@ export function AssetsClient() {
   const data = query.data as AssetsData | undefined;
   const [showCreate, setShowCreate] = useState(false);
   const assets = data?.assets ?? [];
-  const assetsPage = useClientPage(assets, 20);
-
+  
   const stats = useMemo(() => {
     let book = 0;
     let active = 0;
@@ -83,14 +80,15 @@ export function AssetsClient() {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
+              const form = e.currentTarget;
               mutation.mutate(
                 {
                   action: "create",
-                  ...formToObject(e.currentTarget),
+                  ...formToObject(form),
                 },
                 {
                   onSuccess: () => {
-                    e.currentTarget.reset();
+                    form.reset();
                     setShowCreate(false);
                   },
                 },
@@ -170,8 +168,8 @@ export function AssetsClient() {
             />
           </div>
 
-          <Card title={`Daftar aset (${assetsPage.total})`}>
-            {assetsPage.total === 0 ? (
+          <Card title={`Daftar aset (${assets.length})`}>
+            {assets.length === 0 ? (
               <EmptyState
                 compact
                 icon={Building2}
@@ -190,7 +188,7 @@ export function AssetsClient() {
               />
             ) : (
               <>
-                <Table
+                <Table pageSize={20} searchable columnToggle storageKey="assets-assets" exportFileName="assets-assets"
                   headers={[
                     "Kode",
                     "Nama",
@@ -201,7 +199,7 @@ export function AssetsClient() {
                     "Aksi",
                   ]}
                 >
-                  {assetsPage.items.map((a) => {
+                  {assets.map((a) => {
                     const disposed =
                       a.isActive === false || Boolean(a.disposedAt);
                     return (
@@ -263,13 +261,6 @@ export function AssetsClient() {
                     );
                   })}
                 </Table>
-                <PaginationBar
-                  page={assetsPage.page}
-                  totalPages={assetsPage.totalPages}
-                  total={assetsPage.total}
-                  limit={assetsPage.limit}
-                  onPageChange={assetsPage.setPage}
-                />
               </>
             )}
           </Card>

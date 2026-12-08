@@ -1,8 +1,12 @@
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { conflict, notFound, validationError } from "@/lib/errors";
 import { money, toPrismaMoney } from "@/lib/money";
-import { postJournal } from "@/server/services/accounting";
-import { newIdempotencyKey } from "@/lib/idempotency";
+import {
+  lockLedger,
+  postFiscalYearClosingJournal,
+  postJournal,
+} from "@/server/services/accounting";
 
 export async function createBankAccount(input: {
   companyId: string;
@@ -270,24 +274,42 @@ export async function runStraightLineDepreciation(
   companyId: string,
   assetId: string,
   userId?: string,
+  periodInput: Date = new Date(),
 ) {
+  if (!(periodInput instanceof Date) || !Number.isFinite(periodInput.getTime())) {
+    throw validationError("Tanggal penyusutan tidak valid");
+  }
+  // ponytail: calendar guard uses journal keys; add multi-book ledger when AssetBook exists.
+  const period = periodInput.toISOString().slice(0, 7);
+  const idempotencyKey = `dep:${assetId}:${period}`;
+
   const asset = await prisma.fixedAsset.findFirst({
     where: { id: assetId, companyId, isActive: true },
   });
   if (!asset) throw notFound("Aset tidak ditemukan");
-  if (asset.disposedAt) throw conflict("Aset sudah di-dispose");
-
-  const depreciable = money(asset.acquisitionCost).minus(money(asset.residualValue));
-  const monthly = depreciable.div(asset.usefulLifeMonths);
-  const nextAccum = money(asset.accumulatedDep).plus(monthly);
-  const nextBook = money(asset.acquisitionCost).minus(nextAccum);
-  if (nextBook.lt(money(asset.residualValue))) {
-    return asset;
-  }
-
-  const depAmount = monthly.toFixed(2);
-
   return prisma.$transaction(async (tx) => {
+    if (asset.disposedAt) throw conflict("Aset sudah di-dispose");
+
+    const dupe = await tx.journal.findFirst({
+      where: {
+        companyId,
+        sourceModule: "fixed_asset",
+        sourceDocType: "FixedAssetDep",
+        idempotencyKey,
+      },
+      select: { id: true },
+    });
+    if (dupe) throw conflict(`Aset sudah disusutkan untuk periode ${period}`);
+
+    const depreciable = money(asset.acquisitionCost).minus(money(asset.residualValue));
+    const monthly = depreciable.div(asset.usefulLifeMonths);
+    const nextAccum = money(asset.accumulatedDep).plus(monthly);
+    const nextBook = money(asset.acquisitionCost).minus(nextAccum);
+    if (nextBook.lt(money(asset.residualValue))) {
+      return asset;
+    }
+
+    const depAmount = monthly.toFixed(2);
     const updated = await tx.fixedAsset.update({
       where: { id: asset.id },
       data: {
@@ -296,6 +318,9 @@ export async function runStraightLineDepreciation(
       },
     });
 
+    const [y, m] = period.split("-").map(Number);
+    const postingDate = new Date(Date.UTC(y, m - 1, 1));
+
     await postJournal(tx, {
       companyId,
       journalType: "DEPRECIATION",
@@ -303,13 +328,14 @@ export async function runStraightLineDepreciation(
       sourceDocType: "FixedAssetDep",
       sourceDocId: `${asset.id}:${nextAccum.toFixed(2)}`,
       description: `Penyusutan ${asset.code} ${asset.name}`,
-      idempotencyKey: `dep:${asset.id}:${nextAccum.toFixed(2)}`,
+      idempotencyKey,
       postedById: userId,
+      postingDate,
       lines: [
         { accountCode: "6200", debit: depAmount, description: "Beban penyusutan" },
         { accountCode: "1210", credit: depAmount, description: "Akumulasi penyusutan" },
       ],
-    }).catch(() => null);
+    });
 
     return updated;
   });
@@ -379,44 +405,108 @@ export async function disposeFixedAsset(input: {
       idempotencyKey: `dispose:${asset.id}`,
       postedById: input.userId,
       lines,
-    }).catch(() => null);
+    });
 
     return updated;
   });
 }
 
-export async function closeFiscalPeriod(companyId: string, periodId: string) {
-  const period = await prisma.fiscalPeriod.findFirst({
+// Fiscal-period status is only mutated under the company ledger lock, inside the same
+// transaction as the checks that justify it. Every journal writer in accounting.ts takes the
+// same lock before reading period state, so "checklist passed" and "status flipped" cannot be
+// split by a concurrent post/draft/reopen.
+
+async function setPeriodStatus(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  periodId: string,
+  from: "OPEN" | "CLOSED" | "LOCKED",
+  to: "OPEN" | "CLOSED" | "LOCKED",
+) {
+  const { count } = await tx.fiscalPeriod.updateMany({
+    where: { id: periodId, status: from, fiscalYear: { companyId } },
+    data: { status: to },
+  });
+  if (!count) throw conflict("Status periode berubah, muat ulang dan coba lagi");
+  return { id: periodId, status: to };
+}
+
+/** Close checklist for [from, to]; throws on the first unresolved item. */
+async function assertNoPendingJournals(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  from: Date,
+  to: Date,
+  periodIds: string[],
+) {
+  const pending = await tx.journal.findFirst({
+    where: {
+      companyId,
+      status: { in: ["DRAFT", "PENDING_APPROVAL", "APPROVED"] },
+      OR: [{ fiscalPeriodId: { in: periodIds } }, { postingDate: { gte: from, lte: to } }],
+    },
+    select: { id: true },
+  });
+  if (pending) throw conflict("Masih ada jurnal belum diposting");
+}
+
+async function assertBankReconciled(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+  from: Date,
+  to: Date,
+) {
+  const unreconciled = await tx.bankStatementLine.findFirst({
+    where: {
+      statement: { bankAccount: { companyId } },
+      lineDate: { gte: from, lte: to },
+      isReconciled: false,
+    },
+    select: { id: true },
+  });
+  if (unreconciled) throw conflict("Masih ada baris bank belum direkonsiliasi");
+}
+
+async function readPeriod(tx: Prisma.TransactionClient, companyId: string, periodId: string) {
+  const period = await tx.fiscalPeriod.findFirst({
     where: { id: periodId, fiscalYear: { companyId } },
+    include: { fiscalYear: { select: { isClosed: true } } },
   });
   if (!period) throw notFound("Periode tidak ditemukan");
-  if (period.status === "LOCKED") throw conflict("Periode terkunci");
-  return prisma.fiscalPeriod.update({
-    where: { id: periodId },
-    data: { status: "CLOSED" },
+  return period;
+}
+
+export async function closeFiscalPeriod(companyId: string, periodId: string) {
+  return prisma.$transaction(async (tx) => {
+    await lockLedger(tx, companyId);
+    const period = await readPeriod(tx, companyId, periodId);
+    if (period.fiscalYear.isClosed) throw conflict("Tahun fiskal sudah ditutup");
+    if (period.status === "LOCKED") throw conflict("Periode terkunci");
+    // Drafts carry postingDate but no period yet, so both predicates matter.
+    await assertNoPendingJournals(tx, companyId, period.startDate, period.endDate, [period.id]);
+    await assertBankReconciled(tx, companyId, period.startDate, period.endDate);
+    return setPeriodStatus(tx, companyId, periodId, period.status, "CLOSED");
   });
 }
 
 export async function reopenFiscalPeriod(companyId: string, periodId: string) {
-  const period = await prisma.fiscalPeriod.findFirst({
-    where: { id: periodId, fiscalYear: { companyId } },
-  });
-  if (!period) throw notFound("Periode tidak ditemukan");
-  if (period.status === "LOCKED") throw conflict("Periode terkunci, tidak bisa dibuka");
-  return prisma.fiscalPeriod.update({
-    where: { id: periodId },
-    data: { status: "OPEN" },
+  return prisma.$transaction(async (tx) => {
+    await lockLedger(tx, companyId);
+    const period = await readPeriod(tx, companyId, periodId);
+    if (period.status === "LOCKED") throw conflict("Periode terkunci, tidak bisa dibuka");
+    if (period.fiscalYear.isClosed) throw conflict("Tahun fiskal sudah ditutup");
+    if (period.status === "OPEN") return { id: period.id, status: period.status };
+    return setPeriodStatus(tx, companyId, periodId, "CLOSED", "OPEN");
   });
 }
 
 export async function lockFiscalPeriod(companyId: string, periodId: string) {
-  const period = await prisma.fiscalPeriod.findFirst({
-    where: { id: periodId, fiscalYear: { companyId } },
-  });
-  if (!period) throw notFound("Periode tidak ditemukan");
-  return prisma.fiscalPeriod.update({
-    where: { id: periodId },
-    data: { status: "LOCKED" },
+  return prisma.$transaction(async (tx) => {
+    await lockLedger(tx, companyId);
+    const period = await readPeriod(tx, companyId, periodId);
+    if (period.status === "LOCKED") return { id: period.id, status: period.status };
+    // Locking freezes whatever is there; pending journals block only the soft close.
+    return setPeriodStatus(tx, companyId, periodId, period.status, "LOCKED");
   });
 }
 
@@ -426,128 +516,82 @@ export async function closeFiscalYear(input: {
   fiscalYearId: string;
   retainedEarningsCode?: string;
 }) {
-  const year = await prisma.fiscalYear.findFirst({
-    where: { id: input.fiscalYearId, companyId: input.companyId },
-    include: { periods: true },
-  });
-  if (!year) throw notFound("Tahun fiskal tidak ditemukan");
-  if (year.isClosed) throw conflict("Tahun fiskal sudah ditutup");
+  return prisma.$transaction(async (tx) => {
+    await lockLedger(tx, input.companyId);
+    const year = await tx.fiscalYear.findFirst({
+      where: { id: input.fiscalYearId, companyId: input.companyId },
+      include: { periods: { orderBy: { startDate: "asc" } } },
+    });
+    if (!year) throw notFound("Tahun fiskal tidak ditemukan");
+    if (year.isClosed) throw conflict("Tahun fiskal sudah ditutup");
+    if (!year.periods.length) throw conflict("Tahun fiskal belum memiliki periode");
+    await assertNoPendingJournals(tx, input.companyId, year.startDate, year.endDate, year.periods.map((p) => p.id));
+    await assertBankReconciled(tx, input.companyId, year.startDate, year.endDate);
 
-  for (const p of year.periods) {
-    if (p.status === "OPEN") {
-      await prisma.fiscalPeriod.update({
-        where: { id: p.id },
-        data: { status: "CLOSED" },
-      });
-    }
-  }
+    const reCode = input.retainedEarningsCode || "3200";
+    const plTypes = ["REVENUE", "OTHER_INCOME", "EXPENSE", "COGS", "OTHER_EXPENSE"] as const;
 
-  const reCode = input.retainedEarningsCode || "3200";
-  const plTypes = [
-    "REVENUE",
-    "OTHER_INCOME",
-    "EXPENSE",
-    "COGS",
-    "OTHER_EXPENSE",
-  ] as const;
-
-  // Per-account P&L balances for full close
-  const lines = await prisma.journalLine.findMany({
-    where: {
-      journal: {
-        companyId: input.companyId,
-        status: "POSTED",
-        postingDate: { gte: year.startDate, lte: year.endDate },
+    const lines = await tx.journalLine.findMany({
+      where: {
+        journal: {
+          companyId: input.companyId,
+          status: "POSTED",
+          postingDate: { gte: year.startDate, lte: year.endDate },
+        },
+        account: { companyId: input.companyId, type: { in: [...plTypes] } },
       },
-      account: { type: { in: [...plTypes] } },
-    },
-    include: { account: true },
-  });
+      select: { debit: true, credit: true, account: { select: { code: true } } },
+    });
 
-  const byAccount = new Map<
-    string,
-    { code: string; type: string; balance: ReturnType<typeof money> }
-  >();
-  for (const l of lines) {
-    const cur = byAccount.get(l.accountId) ?? {
-      code: l.account.code,
-      type: l.account.type,
-      balance: money(0),
-    };
-    const isIncome = ["REVENUE", "OTHER_INCOME"].includes(l.account.type);
-    // natural income balance = credit - debit; expense = debit - credit
-    if (isIncome) {
-      cur.balance = cur.balance.plus(money(l.credit)).minus(money(l.debit));
-    } else {
-      cur.balance = cur.balance.plus(money(l.debit)).minus(money(l.credit));
+    const byAccount = new Map<string, ReturnType<typeof money>>();
+    for (const line of lines) {
+      const code = line.account.code;
+      byAccount.set(code, (byAccount.get(code) ?? money(0)).plus(money(line.credit)).minus(money(line.debit)));
     }
-    byAccount.set(l.accountId, cur);
-  }
 
-  const closeLines: Array<{
-    accountCode: string;
-    debit?: string;
-    credit?: string;
-    description: string;
-  }> = [];
-  let net = money(0);
-
-  for (const row of byAccount.values()) {
-    if (row.balance.isZero()) continue;
-    const isIncome = ["REVENUE", "OTHER_INCOME"].includes(row.type);
-    if (isIncome) {
-      // close income: debit income, reduce credit balance
+    const closeLines: Array<{ accountCode: string; debit?: string; credit?: string; description: string }> = [];
+    let net = money(0);
+    for (const [accountCode, balance] of byAccount) {
+      if (balance.isZero()) continue;
       closeLines.push({
-        accountCode: row.code,
-        debit: row.balance.toFixed(2),
-        description: `Tutup ${row.code}`,
+        accountCode,
+        ...(balance.gt(0) ? { debit: balance.toFixed(2) } : { credit: balance.abs().toFixed(2) }),
+        description: `Tutup ${accountCode}`,
       });
-      net = net.plus(row.balance);
-    } else {
-      // close expense: credit expense
-      closeLines.push({
-        accountCode: row.code,
-        credit: row.balance.toFixed(2),
-        description: `Tutup ${row.code}`,
-      });
-      net = net.minus(row.balance);
+      net = net.plus(balance);
     }
-  }
-
-  if (closeLines.length > 0) {
     if (net.gt(0)) {
-      closeLines.push({
-        accountCode: reCode,
-        credit: net.toFixed(2),
-        description: "Laba ditahan",
-      });
+      closeLines.push({ accountCode: reCode, credit: net.toFixed(2), description: "Laba ditahan" });
     } else if (net.lt(0)) {
-      closeLines.push({
-        accountCode: reCode,
-        debit: net.abs().toFixed(2),
-        description: "Rugi ditahan",
-      });
+      closeLines.push({ accountCode: reCode, debit: net.abs().toFixed(2), description: "Rugi ditahan" });
     }
-
-    await prisma.$transaction(async (tx) => {
-      await postJournal(tx, {
+    // Close all remaining open periods inside this transaction. Only the dedicated
+    // year-end writer may post to the closing period; LOCKED periods stay immutable.
+    await tx.fiscalPeriod.updateMany({
+      where: { fiscalYearId: year.id, status: "OPEN" },
+      data: { status: "CLOSED" },
+    });
+    if (closeLines.length) {
+      if (!net.isZero() && !(await tx.account.findFirst({
+        where: { companyId: input.companyId, code: reCode, type: "EQUITY" },
+        select: { id: true },
+      }))) throw validationError("Akun laba ditahan harus akun ekuitas");
+      await postFiscalYearClosingJournal(tx, {
         companyId: input.companyId,
-        journalType: "YEAR_END",
+        fiscalYearId: year.id,
         postingDate: year.endDate,
-        sourceModule: "closing",
-        sourceDocType: "FiscalYearClose",
-        sourceDocId: year.id,
         description: `Tutup tahun ${year.name} — roll-forward P&L → ${reCode}`,
-        idempotencyKey: `yec:${year.id}`,
         postedById: input.userId,
         lines: closeLines,
       });
-    });
-  }
+    }
 
-  return prisma.fiscalYear.update({
-    where: { id: year.id },
-    data: { isClosed: true },
+    const { count } = await tx.fiscalYear.updateMany({
+      where: { id: year.id, companyId: input.companyId, isClosed: false },
+      data: { isClosed: true },
+    });
+    if (!count) throw conflict("Tahun fiskal sudah ditutup");
+    return { ...year, isClosed: true };
   });
 }
 

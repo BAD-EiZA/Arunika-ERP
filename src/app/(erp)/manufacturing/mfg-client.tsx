@@ -11,7 +11,6 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -21,7 +20,6 @@ import {
   useManufacturingMutation,
   useManufacturingQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formToObject } from "@/lib/api-client";
 import {
   Factory,
@@ -96,8 +94,7 @@ export function ManufacturingClient() {
   const mutation = useManufacturingMutation();
   const data = query.data as MfgData | undefined;
   const [formMode, setFormMode] = useState<FormMode>("none");
-  const ordersPage = useClientPage(data?.orders ?? [], 20);
-
+  
   const stats = useMemo(() => {
     const orders = data?.orders ?? [];
     return {
@@ -183,14 +180,15 @@ export function ManufacturingClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const form = e.currentTarget;
                     mutation.mutate(
                       {
                         action: "work_center",
-                        ...formToObject(e.currentTarget),
+                        ...formToObject(form),
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -239,7 +237,8 @@ export function ManufacturingClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const body = formToObject(e.currentTarget);
+                    const form = e.currentTarget;
+                    const body = formToObject(form);
                     mutation.mutate(
                       {
                         action: "bom",
@@ -257,7 +256,7 @@ export function ManufacturingClient() {
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -338,7 +337,8 @@ export function ManufacturingClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const body = formToObject(e.currentTarget);
+                    const form = e.currentTarget;
+                    const body = formToObject(form);
                     mutation.mutate(
                       {
                         action: "routing",
@@ -356,7 +356,7 @@ export function ManufacturingClient() {
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -420,14 +420,15 @@ export function ManufacturingClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const form = e.currentTarget;
                     mutation.mutate(
                       {
                         action: "create_order",
-                        ...formToObject(e.currentTarget),
+                        ...formToObject(form),
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -541,8 +542,8 @@ export function ManufacturingClient() {
               )}
             </Card>
 
-            <Card title={`Production orders (${ordersPage.total})`}>
-              {ordersPage.total === 0 ? (
+            <Card title={`Production orders (${(data?.orders ?? []).length})`}>
+              {(data?.orders ?? []).length === 0 ? (
                 <EmptyState
                   compact
                   icon={Factory}
@@ -561,7 +562,7 @@ export function ManufacturingClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="manufacturing-orders" exportFileName="manufacturing-orders"
                     headers={[
                       "Nomor",
                       "FG",
@@ -571,7 +572,7 @@ export function ManufacturingClient() {
                       "Aksi",
                     ]}
                   >
-                    {ordersPage.items.map((o) => (
+                    {(data?.orders ?? []).map((o) => (
                       <tr key={o.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {o.number}
@@ -663,6 +664,12 @@ export function ManufacturingClient() {
                               o.status,
                             ) ? (
                               <Button
+                                confirm={{
+                                  title: "Tutup work order?",
+                                  description: "Work order yang ditutup tidak bisa diproses lagi.",
+                                  confirmLabel: "Ya, tutup",
+                                  tone: "warning",
+                                }}
                                 type="button"
                                 variant="ghost"
                                 disabled={mutation.isPending}
@@ -681,13 +688,6 @@ export function ManufacturingClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={ordersPage.page}
-                    totalPages={ordersPage.totalPages}
-                    total={ordersPage.total}
-                    limit={ordersPage.limit}
-                    onPageChange={ordersPage.setPage}
-                  />
                 </>
               )}
             </Card>

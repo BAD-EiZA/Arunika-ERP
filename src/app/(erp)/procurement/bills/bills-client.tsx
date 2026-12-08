@@ -1,17 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Badge,
   Button,
   Card,
   EmptyState,
   Field,
+  FilterChips,
   FormGrid,
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -27,7 +27,6 @@ import {
   useCreateSupplierBillMutation,
   useSupplierBillsQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
 import { cn } from "@/lib/cn";
@@ -50,49 +49,6 @@ function billTone(
   if (s === "PARTIAL" || s === "OPEN" || s === "POSTED") return "warning";
   if (s === "VOID" || s === "CANCELLED") return "danger";
   return open ? "warning" : "default";
-}
-
-function FilterChips<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  options: Array<{ id: T; label: string; count?: number }>;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((o) => {
-        const active = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onChange(o.id)}
-            className={cn(
-              "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-              active
-                ? "border-[#0F4C75] bg-[#0F4C75] text-white"
-                : "border-border/70 bg-white text-muted hover:border-[#0F4C75]/30 hover:text-[#0F4C75]",
-            )}
-          >
-            {o.label}
-            {typeof o.count === "number" ? (
-              <span
-                className={cn(
-                  "ml-1.5 tabular-nums",
-                  active ? "text-white/80" : "text-muted",
-                )}
-              >
-                {o.count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 function productLines(
@@ -118,17 +74,14 @@ export function SupplierBillsClient() {
   const query = useSupplierBillsQuery();
   const mutation = useCreateSupplierBillMutation();
   const data = query.data;
-  const [lines, setLines] = useState<LineItemDraft[]>([]);
+  const [draftLines, setLines] = useState<LineItemDraft[] | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [filter, setFilter] = useState<BillFilter>("ALL");
 
   const bills = data?.bills ?? [];
 
-  useEffect(() => {
-    if (data?.products?.length && lines.length === 0) {
-      setLines(productLines(data.products));
-    }
-  }, [data?.products, lines.length]);
+  const lines = draftLines ?? (data?.products?.length ? productLines(data.products) : []);
+  const resetLines = () => setLines(null);
 
   const stats = useMemo(() => {
     let openCount = 0;
@@ -155,8 +108,7 @@ export function SupplierBillsClient() {
     });
   }, [bills, filter]);
 
-  const billsPage = useClientPage(filtered, 20);
-
+  
   return (
     <ListPageShell>
       <PageHeader
@@ -208,7 +160,10 @@ export function SupplierBillsClient() {
                   className="space-y-4"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    const fd = new FormData(e.currentTarget);
+                    const form = e.currentTarget;
+                    const fd = new FormData(form);
+                    const purchaseOrderId = String(fd.get("purchaseOrderId") ?? "").trim();
+                    if (!purchaseOrderId) return;
                     const items = linesToPayload(lines).map((i) => ({
                       productId: i.productId,
                       description:
@@ -222,9 +177,7 @@ export function SupplierBillsClient() {
                     mutation.mutate(
                       {
                         supplierId: String(fd.get("supplierId") ?? ""),
-                        purchaseOrderId:
-                          String(fd.get("purchaseOrderId") ?? "") ||
-                          undefined,
+                        purchaseOrderId,
                         supplierInvoiceNo:
                           String(fd.get("supplierInvoiceNo") ?? "") ||
                           undefined,
@@ -232,8 +185,8 @@ export function SupplierBillsClient() {
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
-                          setLines(productLines(data.products));
+                          form.reset();
+                          resetLines();
                           setShowCreate(false);
                         },
                       },
@@ -251,9 +204,9 @@ export function SupplierBillsClient() {
                         ))}
                       </Select>
                     </Field>
-                    <Field label="PO (opsional)">
-                      <Select name="purchaseOrderId" defaultValue="">
-                        <option value="">—</option>
+                    <Field label="Purchase Order" required hint="Tagihan tanpa PO belum didukung karena belum ada aturan pencatatan langsung ke akun beban atau aset.">
+                      <Select name="purchaseOrderId" defaultValue="" required aria-label="Purchase Order">
+                        <option value="">Pilih PO</option>
                         {data.purchaseOrders.map((po) => (
                           <option key={po.id} value={po.id}>
                             {po.number}
@@ -305,7 +258,6 @@ export function SupplierBillsClient() {
                   value={filter}
                   onChange={(v) => {
                     setFilter(v);
-                    billsPage.setPage(1);
                   }}
                   options={[
                     {
@@ -327,7 +279,7 @@ export function SupplierBillsClient() {
                 />
               </div>
 
-              {billsPage.total === 0 ? (
+              {filtered.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Receipt}
@@ -338,7 +290,7 @@ export function SupplierBillsClient() {
                   }
                   message={
                     filter === "ALL"
-                      ? "Buat tagihan multi-item dari pemasok atau tautkan ke PO."
+                      ? "Buat tagihan pemasok dengan memilih PO terkait."
                       : "Coba filter lain atau buat tagihan baru."
                   }
                   action={
@@ -356,7 +308,7 @@ export function SupplierBillsClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="bills-bills" exportFileName="bills-bills"
                     headers={[
                       "Nomor",
                       "Pemasok",
@@ -366,7 +318,7 @@ export function SupplierBillsClient() {
                       "Tanggal",
                     ]}
                   >
-                    {billsPage.items.map((b) => {
+                    {filtered.map((b) => {
                       const bal = Number(b.balance) || 0;
                       const open = bal > 0;
                       return (
@@ -400,13 +352,6 @@ export function SupplierBillsClient() {
                       );
                     })}
                   </Table>
-                  <PaginationBar
-                    page={billsPage.page}
-                    totalPages={billsPage.totalPages}
-                    total={billsPage.total}
-                    limit={billsPage.limit}
-                    onPageChange={billsPage.setPage}
-                  />
                 </>
               )}
             </Card>

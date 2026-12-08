@@ -1,20 +1,21 @@
-import { NextResponse } from "next/server";
+import { z } from "zod";
+import { withApiHandler } from "@/lib/api-route";
 import { requireTenant } from "@/lib/auth";
 import { createUploadSignature } from "@/lib/cloudinary";
 import { prisma } from "@/lib/db";
-import { toErrorMessage } from "@/lib/errors";
+import { validationError } from "@/lib/errors";
 
 export async function POST(req: Request) {
-  try {
+  return withApiHandler(async () => {
     const ctx = await requireTenant();
-    const body = (await req.json()) as {
-      entityType?: string;
-      entityId?: string;
-      access?: "public" | "authenticated";
-      filename?: string;
-    };
-
-    const access = body.access ?? "authenticated";
+    const parsed = z.object({
+      entityType: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+      entityId: z.string().min(1).max(128).optional(),
+      filename: z.string().max(255).optional(),
+      access: z.literal("authenticated").optional(),
+    }).strict().safeParse(await req.json());
+    if (!parsed.success) throw validationError("Data file tidak valid");
+    const body = parsed.data;
     const folder = `arunika/${ctx.companyId}/${body.entityType ?? "general"}`;
 
     const file = await prisma.fileAsset.create({
@@ -22,7 +23,7 @@ export async function POST(req: Request) {
         companyId: ctx.companyId,
         uploaderId: ctx.user.id,
         status: "PENDING",
-        access: access === "public" ? "PUBLIC" : "AUTHENTICATED",
+        access: "AUTHENTICATED",
         originalFilename: body.filename,
         entityType: body.entityType,
         entityId: body.entityId,
@@ -32,17 +33,9 @@ export async function POST(req: Request) {
     const signature = createUploadSignature({
       folder,
       publicId: file.id,
-      accessMode: access,
+      accessMode: "authenticated",
     });
 
-    return NextResponse.json({
-      fileId: file.id,
-      ...signature,
-    });
-  } catch (error) {
-    return NextResponse.json(
-      { error: toErrorMessage(error) },
-      { status: 400 },
-    );
-  }
+    return { fileId: file.id, ...signature };
+  });
 }

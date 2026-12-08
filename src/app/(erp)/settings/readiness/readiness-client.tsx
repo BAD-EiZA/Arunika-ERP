@@ -7,8 +7,10 @@ import {
   Card,
   ListPageShell,
   PageHeader,
+  ProgressMeter,
   StatCard,
   Table,
+  TagList,
 } from "@/components/ui";
 import { QueryBoundary } from "@/components/query-state";
 import { apiGet } from "@/lib/api-client";
@@ -77,6 +79,15 @@ export function ReadinessClient() {
                   {query.data.ok ? "READY" : "NOT READY"}
                 </Badge>
                 <span className="text-muted">v{query.data.version}</span>
+                <div className="w-full sm:max-w-xs">
+                  <ProgressMeter
+                    label="Checks lolos"
+                    value={stats.pass}
+                    max={stats.pass + stats.fail}
+                    valueLabel={`${stats.pass}/${stats.pass + stats.fail}`}
+                    color={stats.fail === 0 ? "success" : "warning"}
+                  />
+                </div>
                 <span className="text-muted">
                   {query.data.time.slice(0, 19).replace("T", " ")}
                 </span>
@@ -102,11 +113,10 @@ export function ReadinessClient() {
               </Table>
             </Card>
             <Card title="Modules scaffolded">
-              <div className="flex flex-wrap gap-2">
-                {query.data.modules.map((m) => (
-                  <Badge key={m}>{m}</Badge>
-                ))}
-              </div>
+              <TagList
+                aria-label="Modul"
+                items={query.data.modules.map((m) => ({ id: m, label: m }))}
+              />
             </Card>
           </>
         ) : null}

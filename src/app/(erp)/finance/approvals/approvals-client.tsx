@@ -105,14 +105,15 @@ export function ApprovalsClient() {
                 className="space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const form = e.currentTarget;
                   mutation.mutate(
                     {
                       action: "upsert",
-                      ...formToObject(e.currentTarget),
+                      ...formToObject(form),
                     },
                     {
                       onSuccess: () => {
-                        e.currentTarget.reset();
+                        form.reset();
                         setShowCreate(false);
                       },
                     },
@@ -132,7 +133,7 @@ export function ApprovalsClient() {
                   <Field label="Role code">
                     <Input name="roleCode" placeholder="MANAGER" required />
                   </Field>
-                  <Field label="Min amount">
+                  <Field label="Min amount" hint="Dokumen dengan nilai sama atau di atas angka ini wajib melewati approval sebelum diproses.">
                     <Input name="minAmount" type="number" defaultValue="0" />
                   </Field>
                   <Field label="Max amount">

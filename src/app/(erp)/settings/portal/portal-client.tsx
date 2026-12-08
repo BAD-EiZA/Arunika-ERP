@@ -12,13 +12,11 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
 } from "@/components/ui";
 import { MutationError, QueryBoundary } from "@/components/query-state";
-import { useClientPage } from "@/hooks/use-client-page";
 import { apiGet, apiPost, formToObject } from "@/lib/api-client";
 import { formatDateTimeId } from "@/lib/dates";
 import { KeyRound, Plus, Users } from "lucide-react";
@@ -29,7 +27,6 @@ type PortalData = {
     portalType: string;
     partnerId: string;
     partnerEmail: string;
-    token: string;
     expiresAt: string;
     isActive: boolean;
   }>;
@@ -41,17 +38,18 @@ export function PortalSettingsClient() {
     queryKey: ["portal-tokens"],
     queryFn: () => apiGet<PortalData>("/api/erp/portal"),
   });
+  const [issuedLink, setIssuedLink] = useState("");
   const mutation = useMutation({
+    gcTime: 0,
     mutationFn: (body: Record<string, unknown>) =>
-      apiPost("/api/erp/portal", body),
+      apiPost<{ token: { portalUrl: string } }>("/api/erp/portal", body),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["portal-tokens"] });
     },
   });
   const [showCreate, setShowCreate] = useState(false);
   const tokens = query.data?.tokens ?? [];
-  const tokensPage = useClientPage(tokens, 20);
-
+  
   const stats = useMemo(() => {
     const active = tokens.filter((t) => t.isActive).length;
     const customers = tokens.filter((t) => t.portalType === "CUSTOMER").length;
@@ -86,10 +84,15 @@ export function PortalSettingsClient() {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              mutation.mutate(formToObject(e.currentTarget), {
-                onSuccess: () => {
-                  e.currentTarget.reset();
+              const form = e.currentTarget;
+              const { daysValid, ...fields } = formToObject(form);
+              setIssuedLink("");
+              mutation.mutate({ ...fields, daysValid: daysValid ? Number(daysValid) : undefined }, {
+                onSuccess: ({ token }) => {
+                  setIssuedLink(new URL(token.portalUrl, window.location.origin).href);
+                  form.reset();
                   setShowCreate(false);
+                  mutation.reset();
                 },
               });
             }}
@@ -112,7 +115,7 @@ export function PortalSettingsClient() {
                 <Input name="partnerEmail" type="email" required />
               </Field>
               <Field label="Berlaku (hari)">
-                <Input name="daysValid" type="number" defaultValue="30" />
+                <Input name="daysValid" type="number" min={1} max={90} defaultValue="30" />
               </Field>
             </FormGrid>
             <MutationError error={mutation.error} />
@@ -129,6 +132,14 @@ export function PortalSettingsClient() {
               </Button>
             </div>
           </form>
+        </Card>
+      ) : null}
+
+      {issuedLink ? (
+        <Card title="Tautan portal baru">
+          <p className="mb-2 text-sm">Salin sekarang. Tautan ini tidak bisa ditampilkan lagi.</p>
+          <Field label="Tautan akses mitra"><Input readOnly value={issuedLink} /></Field>
+          <Button type="button" variant="secondary" onClick={() => setIssuedLink("")}>Sembunyikan</Button>
         </Card>
       ) : null}
 
@@ -151,8 +162,8 @@ export function PortalSettingsClient() {
             <StatCard label="Supplier" value={stats.suppliers} />
           </div>
 
-          <Card title={`Token aktif (${tokensPage.total})`}>
-            {tokensPage.total === 0 ? (
+          <Card title={`Token aktif (${tokens.length})`}>
+            {tokens.length === 0 ? (
               <EmptyState
                 compact
                 icon={KeyRound}
@@ -171,24 +182,16 @@ export function PortalSettingsClient() {
               />
             ) : (
               <>
-                <Table
-                  headers={["Tipe", "Email", "URL", "Exp", "Status"]}
+                <Table pageSize={20} searchable columnToggle storageKey="portal-tokens" exportFileName="portal-tokens"
+                  headers={["Tipe", "Email", "Exp", "Status"]}
                 >
-                  {tokensPage.items.map((t) => (
+                  {tokens.map((t) => (
                     <tr key={t.id}>
                       <td className="px-3 py-2">
                         <Badge>{t.portalType}</Badge>
                       </td>
                       <td className="px-3 py-2 font-medium text-[#0F4C75]">
                         {t.partnerEmail}
-                      </td>
-                      <td className="px-3 py-2 text-xs">
-                        <a
-                          className="text-[#0F4C75] underline decoration-[#0F4C75]/30 underline-offset-2"
-                          href={`/portal?token=${t.token}`}
-                        >
-                          /portal?token=…
-                        </a>
                       </td>
                       <td className="px-3 py-2 text-xs text-muted">
                         {formatDateTimeId(t.expiresAt)}
@@ -201,13 +204,6 @@ export function PortalSettingsClient() {
                     </tr>
                   ))}
                 </Table>
-                <PaginationBar
-                  page={tokensPage.page}
-                  totalPages={tokensPage.totalPages}
-                  total={tokensPage.total}
-                  limit={tokensPage.limit}
-                  onPageChange={tokensPage.setPage}
-                />
               </>
             )}
           </Card>

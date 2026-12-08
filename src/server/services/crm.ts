@@ -52,6 +52,12 @@ export async function createOpportunity(input: {
   notes?: string;
 }) {
   if (!input.title.trim()) throw validationError("Judul opportunity wajib");
+  if (input.leadId && !await prisma.crmLead.findFirst({ where: { id: input.leadId, companyId: input.companyId }, select: { id: true } })) {
+    throw notFound("Lead tidak ditemukan");
+  }
+  if (input.customerId && !await prisma.customer.findFirst({ where: { id: input.customerId, companyId: input.companyId }, select: { id: true } })) {
+    throw notFound("Pelanggan tidak ditemukan");
+  }
   return prisma.crmOpportunity.create({
     data: {
       companyId: input.companyId,

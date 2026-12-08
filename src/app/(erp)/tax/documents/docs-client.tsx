@@ -11,7 +11,6 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -21,7 +20,6 @@ import {
   useTaxDocumentMutation,
   useTaxDocumentsQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formToObject } from "@/lib/api-client";
 import { formatDateId, yearMonth } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
@@ -66,8 +64,7 @@ export function TaxDocumentsClient() {
   const data = query.data as DocsData | undefined;
   const [formMode, setFormMode] = useState<FormMode>("none");
   const documents = data?.documents ?? [];
-  const docsPage = useClientPage(documents, 20);
-
+  
   const stats = useMemo(() => {
     let taxTotal = 0;
     let dppTotal = 0;
@@ -152,14 +149,15 @@ export function TaxDocumentsClient() {
                 className="space-y-3"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const form = e.currentTarget;
                   mutation.mutate(
                     {
                       action: "create",
-                      ...formToObject(e.currentTarget),
+                      ...formToObject(form),
                     },
                     {
                       onSuccess: () => {
-                        e.currentTarget.reset();
+                        form.reset();
                         setFormMode("none");
                       },
                     },
@@ -274,14 +272,15 @@ export function TaxDocumentsClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const form = e.currentTarget;
                     mutation.mutate(
                       {
                         action: "correct",
-                        ...formToObject(e.currentTarget),
+                        ...formToObject(form),
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -331,8 +330,8 @@ export function TaxDocumentsClient() {
             </Card>
           ) : null}
 
-          <Card title={`Daftar dokumen (${docsPage.total})`}>
-            {docsPage.total === 0 ? (
+          <Card title={`Daftar dokumen (${documents.length})`}>
+            {documents.length === 0 ? (
               <EmptyState
                 compact
                 icon={FileSpreadsheet}
@@ -351,7 +350,7 @@ export function TaxDocumentsClient() {
               />
             ) : (
               <>
-                <Table
+                <Table pageSize={20} searchable columnToggle storageKey="documents-docs" exportFileName="documents-docs"
                   headers={[
                     "Nomor",
                     "Ver",
@@ -363,7 +362,7 @@ export function TaxDocumentsClient() {
                     "Tanggal",
                   ]}
                 >
-                  {docsPage.items.map((d) => (
+                  {documents.map((d) => (
                     <tr key={d.id}>
                       <td className="px-3 py-2 font-medium text-[#0F4C75]">
                         {d.number}
@@ -386,13 +385,6 @@ export function TaxDocumentsClient() {
                     </tr>
                   ))}
                 </Table>
-                <PaginationBar
-                  page={docsPage.page}
-                  totalPages={docsPage.totalPages}
-                  total={docsPage.total}
-                  limit={docsPage.limit}
-                  onPageChange={docsPage.setPage}
-                />
               </>
             )}
           </Card>

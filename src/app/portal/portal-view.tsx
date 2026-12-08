@@ -9,44 +9,54 @@ import {
   Table,
 } from "@/components/ui";
 import { QueryBoundary } from "@/components/query-state";
-import { apiGet } from "@/lib/api-client";
+import { ApiError } from "@/lib/api-client";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
+
+type PortalData = {
+  portalType: string;
+  company: { name: string };
+  data: {
+    customer?: { name: string; code: string };
+    supplier?: { name: string; code: string };
+    orders: Array<{ number: string; status: string; total: string; orderDate?: string }>;
+    invoices?: Array<{ number: string; status: string; total: string; balance: string }>;
+    bills?: Array<{ number: string; status: string; total: string; balance: string }>;
+    payments: Array<{ number: string; amount: string; status: string }>;
+  };
+};
 
 export function PortalView({ token }: { token: string }) {
   const query = useQuery({
     queryKey: ["portal", token],
     enabled: Boolean(token),
+    // Portal publik: token disahkan sebagai Bearer, bukan query string.
     queryFn: () =>
-      apiGet<{
-        portalType: string;
-        company: { name: string };
-        data: {
-          customer?: { name: string; code: string };
-          supplier?: { name: string; code: string };
-          orders: Array<{ number: string; status: string; total: string; orderDate?: string }>;
-          invoices?: Array<{
-            number: string;
-            status: string;
-            total: string;
-            balance: string;
-          }>;
-          bills?: Array<{
-            number: string;
-            status: string;
-            total: string;
-            balance: string;
-          }>;
-          payments: Array<{ number: string; amount: string; status: string }>;
-        };
-      }>(`/api/erp/portal?token=${encodeURIComponent(token)}`),
+      fetch("/api/erp/portal", {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      }).then(async (res) => {
+        if (!res.ok) {
+          let message = res.statusText;
+          try {
+            const body = (await res.json()) as { error?: string };
+            if (body.error) message = body.error;
+          } catch {
+            // ignore
+          }
+          throw new ApiError(message || "Request gagal", res.status);
+        }
+        return res.json() as Promise<PortalData>;
+      }),
   });
 
   if (!token) {
     return (
       <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_rgba(50,130,184,0.14),_transparent_55%),#f5fafd]">
         <div className="mx-auto max-w-3xl p-6 md:p-10">
-          <EmptyState message="Token portal wajib di URL: /portal?token=..." />
+          <EmptyState message="Tautan portal tidak valid. Minta tautan baru ke perusahaan mitra Anda." />
         </div>
       </div>
     );

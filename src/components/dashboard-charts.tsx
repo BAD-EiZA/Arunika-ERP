@@ -1,37 +1,118 @@
 "use client";
 
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Label,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+  type TooltipContentProps,
+  type TooltipValueType,
+} from "recharts";
 import { formatIdr } from "@/lib/money";
-import { cn } from "@/lib/cn";
 
-const PALETTE = [
-  "#0F4C75",
-  "#3282B8",
-  "#1B262C",
-  "#5a9fc9",
-  "#BBE1FA",
-  "#1a6a9a",
-  "#0a3a5c",
-];
+/**
+ * Categorical palette (validated with the dataviz validator, light surface):
+ * fixed order, never cycled by rank. Slots 2–5 sit below 3:1 vs white, so
+ * every chart pairs color with a visible legend/value list + tooltip.
+ */
+const SERIES = [
+  "#257de0", // blue
+  "#f47230", // orange
+  "#00b894", // aqua
+  "#f2a600", // yellow
+  "#ee7fac", // magenta
+  "#008a17", // green
+  "#6a4ce2", // violet
+  "#ec4647", // red
+] as const;
+type TipProps = TooltipContentProps<TooltipValueType, string | number>;
+const OTHER = "#9ca3af";
+const GRID = "#e5e7eb";
+const AXIS_TEXT = "#6b7280";
 
 type Point = { label: string; value: number };
 
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "Mei",
+  "Jun",
+  "Jul",
+  "Agu",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Des",
+];
+
 function shortMonth(ym: string) {
-  const [, m] = ym.split("-");
-  const names = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "Mei",
-    "Jun",
-    "Jul",
-    "Agu",
-    "Sep",
-    "Okt",
-    "Nov",
-    "Des",
-  ];
-  return names[Number(m) - 1] ?? ym;
+  const [y, m] = ym.split("-");
+  const name = MONTHS[Number(m) - 1];
+  return name ? `${name} ${y?.slice(2) ?? ""}`.trim() : ym;
+}
+
+const compact = new Intl.NumberFormat("id-ID", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+
+function TooltipCard({
+  title,
+  rows,
+}: {
+  title: string;
+  rows: Array<{ color: string; label: string; value: string }>;
+}) {
+  return (
+    <div className="min-w-40 rounded-lg border border-border bg-white px-3 py-2 text-xs shadow-lg">
+      <p className="mb-1.5 font-semibold text-foreground">{title}</p>
+      <ul className="space-y-1">
+        {rows.map((r) => (
+          <li key={r.label} className="flex items-center justify-between gap-4">
+            <span className="flex items-center gap-1.5 text-muted">
+              <span
+                className="size-2.5 rounded-sm"
+                style={{ background: r.color }}
+              />
+              {r.label}
+            </span>
+            <span className="font-medium tabular-nums text-foreground">
+              {r.value}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function LegendRow({
+  items,
+}: {
+  items: Array<{ color: string; label: string }>;
+}) {
+  return (
+    <ul className="mb-3 flex flex-wrap gap-4 text-[11px] font-medium text-muted">
+      {items.map((i) => (
+        <li key={i.label} className="inline-flex items-center gap-1.5">
+          <span
+            className="size-2.5 rounded-sm"
+            style={{ background: i.color }}
+          />
+          {i.label}
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export function GroupedBarChart({
@@ -47,91 +128,106 @@ export function GroupedBarChart({
   aLabel?: string;
   bLabel?: string;
 }) {
-  const max = Math.max(1, ...seriesA, ...seriesB);
-  const w = 520;
-  const h = 200;
-  const padL = 8;
-  const padB = 28;
-  const padT = 12;
-  const chartH = h - padB - padT;
-  const groupW = (w - padL * 2) / Math.max(labels.length, 1);
-  const barW = Math.min(18, groupW * 0.32);
+  const data = labels.map((label, i) => ({
+    label,
+    a: seriesA[i] ?? 0,
+    b: seriesB[i] ?? 0,
+  }));
+  const colorA = SERIES[0];
+  const colorB = SERIES[1];
+
+  const renderTooltip = ({
+    active,
+    payload,
+    label,
+  }: TipProps) => {
+    if (!active || !payload?.length) return null;
+    const row = payload[0]?.payload as { a: number; b: number };
+    return (
+      <TooltipCard
+        title={shortMonth(String(label))}
+        rows={[
+          { color: colorA, label: aLabel, value: formatIdr(row.a) },
+          { color: colorB, label: bLabel, value: formatIdr(row.b) },
+          {
+            color: "transparent",
+            label: "Selisih",
+            value: formatIdr(row.a - row.b),
+          },
+        ]}
+      />
+    );
+  };
 
   return (
-    <div>
-      <div className="mb-3 flex flex-wrap gap-4 text-[11px] font-medium text-muted">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="size-2.5 rounded-sm bg-[#0F4C75]" />
-          {aLabel}
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="size-2.5 rounded-sm bg-[#3282B8]" />
-          {bLabel}
-        </span>
-      </div>
-      <svg
-        viewBox={`0 0 ${w} ${h}`}
-        className="h-48 w-full"
+    <figure>
+      <LegendRow
+        items={[
+          { color: colorA, label: aLabel },
+          { color: colorB, label: bLabel },
+        ]}
+      />
+      <div
+        className="h-56 w-full"
         role="img"
-        aria-label="Bar chart"
+        aria-label={`${aLabel} dan ${bLabel} per bulan`}
       >
-        {[0.25, 0.5, 0.75, 1].map((t) => {
-          const y = padT + chartH * (1 - t);
-          return (
-            <line
-              key={t}
-              x1={padL}
-              x2={w - padL}
-              y1={y}
-              y2={y}
-              stroke="currentColor"
-              className="text-border/80"
-              strokeWidth={1}
-              strokeDasharray="3 4"
+        <ResponsiveContainer
+          width="100%"
+          height="100%"
+          initialDimension={{ width: 520, height: 224 }}
+        >
+          <BarChart data={data} barGap={2} barCategoryGap="28%">
+            <CartesianGrid vertical={false} stroke={GRID} strokeDasharray="3 4" />
+            <XAxis
+              dataKey="label"
+              tickFormatter={shortMonth}
+              tickLine={false}
+              axisLine={{ stroke: GRID }}
+              tick={{ fill: AXIS_TEXT, fontSize: 11 }}
             />
-          );
-        })}
-        {labels.map((label, i) => {
-          const cx = padL + groupW * i + groupW / 2;
-          const ha = (seriesA[i] / max) * chartH;
-          const hb = (seriesB[i] / max) * chartH;
-          return (
-            <g key={label}>
-              <rect
-                x={cx - barW - 2}
-                y={padT + chartH - ha}
-                width={barW}
-                height={Math.max(ha, 1)}
-                rx={4}
-                fill="#0F4C75"
-              >
-                <title>{`${aLabel} ${label}: ${formatIdr(seriesA[i])}`}</title>
-              </rect>
-              <rect
-                x={cx + 2}
-                y={padT + chartH - hb}
-                width={barW}
-                height={Math.max(hb, 1)}
-                rx={4}
-                fill="#3282B8"
-              >
-                <title>{`${bLabel} ${label}: ${formatIdr(seriesB[i])}`}</title>
-              </rect>
-              <text
-                x={cx}
-                y={h - 8}
-                textAnchor="middle"
-                className="fill-muted"
-                fontSize={11}
-              >
-                {shortMonth(label)}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-    </div>
+            <YAxis
+              width={48}
+              tickFormatter={(v: number) => compact.format(v)}
+              tickLine={false}
+              axisLine={false}
+              tick={{ fill: AXIS_TEXT, fontSize: 11 }}
+            />
+            <Tooltip
+              cursor={{ fill: "rgba(15, 76, 117, 0.06)" }}
+              content={renderTooltip}
+            />
+            <Bar
+              dataKey="a"
+              name={aLabel}
+              fill={colorA}
+              radius={[4, 4, 0, 0]}
+              maxBarSize={22}
+            />
+            <Bar
+              dataKey="b"
+              name={bLabel}
+              fill={colorB}
+              radius={[4, 4, 0, 0]}
+              maxBarSize={22}
+            />
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </figure>
   );
+}
+
+/** >8 categories fold into "Lainnya" — never generate a 9th hue. */
+function foldOther(items: Point[]) {
+  if (items.length <= SERIES.length) return items;
+  const sorted = [...items].sort((a, b) => b.value - a.value);
+  const head = sorted.slice(0, SERIES.length - 1);
+  const rest = sorted.slice(SERIES.length - 1);
+  return [
+    ...head,
+    { label: "Lainnya", value: rest.reduce((a, b) => a + b.value, 0) },
+  ];
 }
 
 export function DonutChart({
@@ -143,87 +239,97 @@ export function DonutChart({
   centerLabel?: string;
   centerValue?: string;
 }) {
-  const total = items.reduce((a, b) => a + b.value, 0) || 1;
-  const r = 54;
-  const cx = 70;
-  const cy = 70;
-  const stroke = 18;
-  const c = 2 * Math.PI * r;
+  const data = foldOther(items).map((item, i) => ({
+    ...item,
+    color: item.label === "Lainnya" ? OTHER : SERIES[i % SERIES.length],
+  }));
+  const total = data.reduce((a, b) => a + b.value, 0) || 1;
+  const pct = (v: number) =>
+    `${((v / total) * 100).toLocaleString("id-ID", { maximumFractionDigits: 1 })}%`;
 
-  const segments = items.reduce<
-    Array<{ label: string; value: number; len: number; offset: number; color: string }>
-  >((acc, item, i) => {
-    const len = (item.value / total) * c;
-    const prev = acc[acc.length - 1];
-    const offset = prev ? prev.offset + prev.len : 0;
-    acc.push({
-      label: item.label,
-      value: item.value,
-      len,
-      offset,
-      color: PALETTE[i % PALETTE.length],
-    });
-    return acc;
-  }, []);
+  const renderTooltip = ({
+    active,
+    payload,
+  }: TipProps) => {
+    if (!active || !payload?.length) return null;
+    const seg = payload[0]?.payload as (typeof data)[number];
+    return (
+      <TooltipCard
+        title={seg.label}
+        rows={[
+          {
+            color: seg.color,
+            label: "Jumlah",
+            value: `${seg.value.toLocaleString("id-ID")} (${pct(seg.value)})`,
+          },
+        ]}
+      />
+    );
+  };
 
   return (
     <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
-      <svg
-        viewBox="0 0 140 140"
-        className="size-36 shrink-0"
+      <div
+        className="size-40 shrink-0"
         role="img"
-        aria-label="Donut chart"
+        aria-label={`Komposisi ${centerLabel ?? ""}: ${data
+          .map((d) => `${d.label} ${d.value}`)
+          .join(", ")}`}
       >
-        <circle
-          cx={cx}
-          cy={cy}
-          r={r}
-          fill="none"
-          stroke="currentColor"
-          className="text-border/50"
-          strokeWidth={stroke}
-        />
-        {segments.map((seg) => (
-          <circle
-            key={seg.label}
-            cx={cx}
-            cy={cy}
-            r={r}
-            fill="none"
-            stroke={seg.color}
-            strokeWidth={stroke}
-            strokeDasharray={`${seg.len} ${c - seg.len}`}
-            strokeDashoffset={-seg.offset}
-            strokeLinecap="butt"
-            transform={`rotate(-90 ${cx} ${cy})`}
-          >
-            <title>{`${seg.label}: ${seg.value}`}</title>
-          </circle>
-        ))}
-        <text
-          x={cx}
-          y={centerLabel ? cy - 4 : cy + 4}
-          textAnchor="middle"
-          className="fill-[#0F4C75]"
-          fontSize={13}
-          fontWeight={700}
+        <ResponsiveContainer
+          width="100%"
+          height="100%"
+          initialDimension={{ width: 160, height: 160 }}
         >
-          {centerValue ?? total}
-        </text>
-        {centerLabel ? (
-          <text
-            x={cx}
-            y={cy + 12}
-            textAnchor="middle"
-            className="fill-muted"
-            fontSize={9}
-          >
-            {centerLabel}
-          </text>
-        ) : null}
-      </svg>
-      <ul className="w-full space-y-2 text-xs">
-        {segments.map((seg) => (
+          <PieChart>
+            <Tooltip content={renderTooltip} />
+            <Pie
+              data={data}
+              dataKey="value"
+              nameKey="label"
+              innerRadius="62%"
+              outerRadius="96%"
+              stroke="#ffffff"
+              strokeWidth={2}
+              startAngle={90}
+              endAngle={-270}
+              isAnimationActive={false}
+            >
+              {data.map((d) => (
+                <Cell key={d.label} fill={d.color} />
+              ))}
+              <Label
+                position="center"
+                content={({ viewBox }) => {
+                  const vb = viewBox as { cx?: number; cy?: number } | undefined;
+                  const cx = vb?.cx ?? 0;
+                  const cy = vb?.cy ?? 0;
+                  return (
+                    <text x={cx} y={cy} textAnchor="middle">
+                      <tspan
+                        x={cx}
+                        dy={centerLabel ? -2 : 5}
+                        fontSize={18}
+                        fontWeight={700}
+                        fill="#0F4C75"
+                      >
+                        {centerValue ?? total}
+                      </tspan>
+                      {centerLabel ? (
+                        <tspan x={cx} dy={16} fontSize={11} fill={AXIS_TEXT}>
+                          {centerLabel}
+                        </tspan>
+                      ) : null}
+                    </text>
+                  );
+                }}
+              />
+            </Pie>
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+      <ul className="w-full space-y-1.5 text-xs">
+        {data.map((seg) => (
           <li
             key={seg.label}
             className="flex items-center justify-between gap-2 rounded-lg bg-[#f7fafc] px-2.5 py-1.5"
@@ -235,8 +341,9 @@ export function DonutChart({
               />
               <span className="truncate text-muted">{seg.label}</span>
             </span>
-            <span className="font-semibold tabular-nums text-[#0F4C75]">
-              {seg.value}
+            <span className="flex items-baseline gap-1.5 tabular-nums">
+              <span className="font-semibold text-foreground">{seg.value}</span>
+              <span className="text-[11px] text-muted">{pct(seg.value)}</span>
             </span>
           </li>
         ))}
@@ -245,6 +352,7 @@ export function DonutChart({
   );
 }
 
+/** Ranked single-series bars: one hue (identity = the measure, not the rank). */
 export function HorizontalBarChart({
   items,
   format = "idr",
@@ -252,81 +360,125 @@ export function HorizontalBarChart({
   items: Array<{ label: string; value: number; sub?: string }>;
   format?: "idr" | "number";
 }) {
-  const max = Math.max(1, ...items.map((i) => i.value));
+  if (items.length === 0) {
+    return <p className="text-sm text-muted">Belum ada data</p>;
+  }
+  const fmt = (v: number) =>
+    format === "idr" ? formatIdr(v) : v.toLocaleString("id-ID");
+  const data = items.map((i) => ({ ...i, name: i.label }));
+
+  const renderTooltip = ({
+    active,
+    payload,
+  }: TipProps) => {
+    if (!active || !payload?.length) return null;
+    const row = payload[0]?.payload as (typeof data)[number];
+    return (
+      <TooltipCard
+        title={row.label}
+        rows={[
+          { color: SERIES[0], label: "Nilai", value: fmt(row.value) },
+          ...(row.sub
+            ? [{ color: "transparent", label: "Detail", value: row.sub }]
+            : []),
+        ]}
+      />
+    );
+  };
+
   return (
-    <div className="space-y-3">
-      {items.length === 0 ? (
-        <p className="text-sm text-muted">Belum ada data</p>
-      ) : (
-        items.map((item, i) => (
-          <div key={item.label}>
-            <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
-              <span className="truncate font-medium text-foreground">
-                {item.label}
-                {item.sub ? (
-                  <span className="ml-1 font-normal text-muted">
-                    · {item.sub}
-                  </span>
-                ) : null}
-              </span>
-              <span className="shrink-0 tabular-nums font-medium text-[#0F4C75]">
-                {format === "idr" ? formatIdr(item.value) : item.value}
-              </span>
-            </div>
-            <div className="h-2.5 overflow-hidden rounded-full bg-[#E8F4FC]">
-              <div
-                className={cn("h-full rounded-full transition-all duration-500")}
-                style={{
-                  width: `${Math.max(2, (item.value / max) * 100)}%`,
-                  background: `linear-gradient(90deg, ${PALETTE[i % PALETTE.length]}, #3282B8)`,
-                }}
-              />
-            </div>
-          </div>
-        ))
-      )}
+    <div
+      className="w-full"
+      style={{ height: Math.max(120, data.length * 40) }}
+      role="img"
+      aria-label={data.map((d) => `${d.label} ${fmt(d.value)}`).join(", ")}
+    >
+      <ResponsiveContainer
+        width="100%"
+        height="100%"
+        initialDimension={{ width: 360, height: Math.max(120, data.length * 40) }}
+      >
+        <BarChart
+          data={data}
+          layout="vertical"
+          margin={{ top: 0, right: 8, bottom: 0, left: 0 }}
+          barCategoryGap="30%"
+        >
+          <CartesianGrid horizontal={false} stroke={GRID} strokeDasharray="3 4" />
+          <XAxis
+            type="number"
+            tickFormatter={(v: number) =>
+              format === "idr" ? compact.format(v) : String(v)
+            }
+            tickLine={false}
+            axisLine={false}
+            tick={{ fill: AXIS_TEXT, fontSize: 11 }}
+          />
+          <YAxis
+            type="category"
+            dataKey="label"
+            width={110}
+            tickLine={false}
+            axisLine={false}
+            tick={{ fill: "#374151", fontSize: 11 }}
+            tickFormatter={(v: string) => (v.length > 16 ? `${v.slice(0, 15)}…` : v)}
+          />
+          <Tooltip
+            cursor={{ fill: "rgba(15, 76, 117, 0.06)" }}
+            content={renderTooltip}
+          />
+          <Bar
+            dataKey="value"
+            fill={SERIES[0]}
+            radius={[0, 4, 4, 0]}
+            maxBarSize={16}
+          />
+        </BarChart>
+      </ResponsiveContainer>
     </div>
   );
 }
 
 export function ArApCompare({ ar, ap }: { ar: number; ap: number }) {
   const max = Math.max(1, ar, ap);
+  const rows = [
+    { label: "Piutang (AR)", value: ar, color: SERIES[0] },
+    { label: "Utang (AP)", value: ap, color: SERIES[1] },
+  ];
+  const net = ar - ap;
   return (
     <div className="space-y-5">
-      <div>
-        <div className="mb-1.5 flex justify-between text-xs">
-          <span className="font-semibold text-[#0F4C75]">Piutang (AR)</span>
-          <span className="tabular-nums font-medium text-muted">
-            {formatIdr(ar)}
-          </span>
+      {rows.map((r) => (
+        <div key={r.label} title={`${r.label}: ${formatIdr(r.value)}`}>
+          <div className="mb-1.5 flex justify-between text-xs">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+              <span
+                className="size-2.5 rounded-sm"
+                style={{ background: r.color }}
+              />
+              {r.label}
+            </span>
+            <span className="tabular-nums font-medium text-muted">
+              {formatIdr(r.value)}
+            </span>
+          </div>
+          <div className="h-3 overflow-hidden rounded-full bg-[#eef2f6]">
+            <div
+              className="h-full rounded-full transition-[width] duration-500"
+              style={{
+                width: `${Math.max(r.value > 0 ? 2 : 0, (r.value / max) * 100)}%`,
+                background: r.color,
+              }}
+            />
+          </div>
         </div>
-        <div className="h-3.5 overflow-hidden rounded-full bg-[#E8F4FC]">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#1B262C] to-[#0F4C75]"
-            style={{ width: `${(ar / max) * 100}%` }}
-          />
-        </div>
-      </div>
-      <div>
-        <div className="mb-1.5 flex justify-between text-xs">
-          <span className="font-semibold text-[#3282B8]">Utang (AP)</span>
-          <span className="tabular-nums font-medium text-muted">
-            {formatIdr(ap)}
-          </span>
-        </div>
-        <div className="h-3.5 overflow-hidden rounded-full bg-[#E8F4FC]">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-[#3282B8] to-[#7eb8d9]"
-            style={{ width: `${(ap / max) * 100}%` }}
-          />
-        </div>
-      </div>
+      ))}
       <div className="rounded-xl border border-[#0F4C75]/10 bg-[#E8F4FC]/60 px-3.5 py-2.5 text-xs text-muted">
         Net{" "}
-        <span className="font-semibold text-[#0F4C75]">
-          {formatIdr(ar - ap)}
-        </span>{" "}
-        <span className="text-muted/80">(AR − AP)</span>
+        <span className="font-semibold text-foreground">{formatIdr(net)}</span>{" "}
+        <span className="text-muted/80">
+          (AR − AP{net >= 0 ? ", posisi kas aman" : ", utang lebih besar"})
+        </span>
       </div>
     </div>
   );

@@ -1,6 +1,9 @@
-import { requirePermission, requireTenant } from "@/lib/auth";
+import { validationError } from "@/lib/errors";
+import { requireView } from "@/lib/api-view";
+import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
+import { hasPermission } from "@/lib/permissions";
 import {
   closeProductionOrder,
   completeProductionOrder,
@@ -18,7 +21,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-    const ctx = await requireTenant();
+    const ctx = await requireView("manufacturing");
+    const can = (permission: Parameters<typeof hasPermission>[1]) => hasPermission(ctx.permissions, permission);
     const [
       workCenters,
       boms,
@@ -27,38 +31,55 @@ export async function GET() {
       products,
       warehouses,
     ] = await Promise.all([
-      prisma.workCenter.findMany({
-        where: { companyId: ctx.companyId },
-        orderBy: { code: "asc" },
-      }),
-      prisma.billOfMaterials.findMany({
-        where: { companyId: ctx.companyId },
-        include: {
-          finishedProduct: true,
-          items: { include: { product: true } },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.routing.findMany({
-        where: { companyId: ctx.companyId },
-        include: { steps: { include: { workCenter: true }, orderBy: { sequence: "asc" } } },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.productionOrder.findMany({
-        where: { companyId: ctx.companyId },
-        include: {
-          finishedProduct: true,
-          materials: true,
-          steps: true,
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.product.findMany({
-        where: { companyId: ctx.companyId, isArchived: false },
-      }),
-      prisma.warehouse.findMany({
-        where: { companyId: ctx.companyId, isActive: true },
-      }),
+      can("work_center:view")
+        ? prisma.workCenter.findMany({
+            where: { companyId: ctx.companyId },
+            orderBy: { code: "asc" },
+          })
+        : [],
+      can("bom:view")
+        ? prisma.billOfMaterials.findMany({
+            where: { companyId: ctx.companyId },
+            include: {
+              finishedProduct: { select: { id: true, sku: true, name: true } },
+              items: { include: { product: { select: { sku: true } } } },
+            },
+            orderBy: { createdAt: "desc" },
+          })
+        : [],
+      can("routing:view")
+        ? prisma.routing.findMany({
+            where: { companyId: ctx.companyId },
+            include: {
+              steps: {
+                include: { workCenter: { select: { code: true } } },
+                orderBy: { sequence: "asc" },
+              },
+            },
+            orderBy: { createdAt: "desc" },
+          })
+        : [],
+      can("production_order:view")
+        ? prisma.productionOrder.findMany({
+            where: { companyId: ctx.companyId },
+            include: {
+              finishedProduct: { select: { id: true, sku: true, name: true } },
+              materials: true,
+              steps: true,
+            },
+            orderBy: { createdAt: "desc" },
+          })
+        : [],
+      can("product:view")
+        ? prisma.product.findMany({
+            where: { companyId: ctx.companyId, isArchived: false },
+          })
+        : [],
+      can("warehouse:view")
+        ? prisma.warehouse.findMany({
+            where: { companyId: ctx.companyId, isActive: true },
+          })
+        : [],
     ]);
 
     return {
@@ -316,7 +337,6 @@ export async function POST(req: Request) {
       return { productionOrder: { id: order.id, status: order.status } };
     }
 
-    await requireTenant();
-    throw new Error("Action tidak dikenal");
+    throw validationError("Action tidak dikenal");
   });
 }

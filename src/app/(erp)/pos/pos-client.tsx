@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Badge,
@@ -12,12 +12,11 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
+  SearchInput,
   Select,
   Table,
 } from "@/components/ui";
 import { MutationError, QueryBoundary } from "@/components/query-state";
-import { useClientPage } from "@/hooks/use-client-page";
 import { apiGet, apiPost } from "@/lib/api-client";
 import { formatIdr } from "@/lib/money";
 import { cn } from "@/lib/cn";
@@ -27,7 +26,6 @@ import {
   Minus,
   Package,
   Plus,
-  Search,
   ShoppingCart,
   Store,
   Trash2,
@@ -93,9 +91,11 @@ export function PosClient() {
   const [payMethod, setPayMethod] =
     useState<(typeof PAY_METHODS)[number]["id"]>("CASH");
   const [warehouseId, setWarehouseId] = useState("");
+  const checkoutInFlight = useRef(false);
+  const checkoutAttempt = useRef<{ payload: string; requestId: string } | null>(null);
+  const completedCart = useRef<CartLine[] | null>(null);
 
-  const ordersPage = useClientPage(openSession?.orders ?? [], 10);
-
+  
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = data?.products ?? [];
@@ -119,6 +119,7 @@ export function PosClient() {
     warehouseId || data?.warehouses[0]?.id || "";
 
   function addProduct(p: PosData["products"][number]) {
+    if (checkoutInFlight.current) return;
     const price = Number(p.salePrice) || 0;
     setCart((prev) => {
       const i = prev.findIndex((l) => l.productId === p.id);
@@ -141,6 +142,7 @@ export function PosClient() {
   }
 
   function setQty(productId: string, quantity: number) {
+    if (checkoutInFlight.current) return;
     setCart((prev) => {
       if (quantity <= 0) return prev.filter((l) => l.productId !== productId);
       return prev.map((l) =>
@@ -149,25 +151,33 @@ export function PosClient() {
     });
   }
 
-  function checkout() {
-    if (!openSession || cart.length === 0 || !activeWarehouse) return;
-    mutation.mutate(
-      {
-        action: "order",
-        sessionId: openSession.id,
-        warehouseId: activeWarehouse,
-        paymentMethod: payMethod,
-        paidAmount: cartTotal,
-        items: cart.map((l) => ({
-          productId: l.productId,
-          quantity: l.quantity,
-          unitPrice: l.unitPrice,
-        })),
-      },
-      {
-        onSuccess: () => setCart([]),
-      },
-    );
+  async function checkout() {
+    if (checkoutInFlight.current || completedCart.current === cart || mutation.isPending ||
+        !openSession || cart.length === 0 || !activeWarehouse) return;
+    const body = {
+      action: "order",
+      sessionId: openSession.id,
+      warehouseId: activeWarehouse,
+      paymentMethod: payMethod,
+      paidAmount: cartTotal,
+      items: cart.map(({ productId, quantity, unitPrice }) => ({ productId, quantity, unitPrice })),
+    };
+    const payload = JSON.stringify(body);
+    checkoutInFlight.current = true;
+    try {
+      // ponytail: Retry identity survives failures in this screen, not a reload.
+      if (checkoutAttempt.current?.payload !== payload) {
+        checkoutAttempt.current = { payload, requestId: crypto.randomUUID() };
+      }
+      await mutation.mutateAsync({ ...body, requestId: checkoutAttempt.current.requestId });
+      completedCart.current = cart;
+      checkoutAttempt.current = null;
+      setCart([]);
+    } catch {
+      // MutationError displays the failure; preserve the cart and ID for retry.
+    } finally {
+      checkoutInFlight.current = false;
+    }
   }
 
   return (
@@ -217,6 +227,12 @@ export function PosClient() {
                     </div>
                   </div>
                   <Button
+                    confirm={{
+                      title: "Tutup sesi kasir?",
+                      description: "Transaksi baru tidak bisa dibuat sampai sesi baru dibuka.",
+                      confirmLabel: "Ya, tutup sesi",
+                      tone: "warning",
+                    }}
                     type="button"
                     variant="secondary"
                     onClick={() =>
@@ -293,15 +309,12 @@ export function PosClient() {
               <div className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)] lg:items-start">
                 {/* Catalog */}
                 <div className="space-y-3">
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
-                    <Input
-                      className="pl-9"
-                      placeholder="Cari SKU atau nama produk..."
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                    />
-                  </div>
+                  <SearchInput
+                    placeholder="Cari SKU atau nama produk..."
+                    value={search}
+                    onChange={setSearch}
+                    autoFocus
+                  />
                   {filtered.length === 0 ? (
                     <EmptyState
                       compact
@@ -475,7 +488,12 @@ export function PosClient() {
                         <button
                           type="button"
                           className="w-full text-center text-xs font-medium text-muted hover:text-[#0F4C75]"
-                          onClick={() => setCart([])}
+                          disabled={mutation.isPending}
+                          onClick={() => {
+                            if (checkoutInFlight.current) return;
+                            checkoutAttempt.current = null;
+                            setCart([]);
+                          }}
                         >
                           Kosongkan keranjang
                         </button>
@@ -488,8 +506,8 @@ export function PosClient() {
 
             {/* Session orders */}
             {openSession ? (
-              <Card title={`Order sesi ini (${ordersPage.total})`}>
-                {ordersPage.total === 0 ? (
+              <Card title={`Order sesi ini (${(openSession?.orders ?? []).length})`}>
+                {(openSession?.orders ?? []).length === 0 ? (
                   <EmptyState
                     compact
                     title="Belum ada order"
@@ -497,8 +515,8 @@ export function PosClient() {
                   />
                 ) : (
                   <>
-                    <Table headers={["Nomor", "Total", "Metode"]}>
-                      {ordersPage.items.map((o) => (
+                    <Table pageSize={10} searchable columnToggle storageKey="pos-orders" exportFileName="pos-orders" headers={["Nomor", "Total", "Metode"]}>
+                      {(openSession?.orders ?? []).map((o) => (
                         <tr key={o.id}>
                           <td className="px-3 py-2 font-medium text-[#0F4C75]">
                             {o.number}
@@ -512,13 +530,6 @@ export function PosClient() {
                         </tr>
                       ))}
                     </Table>
-                    <PaginationBar
-                      page={ordersPage.page}
-                      totalPages={ordersPage.totalPages}
-                      total={ordersPage.total}
-                      limit={ordersPage.limit}
-                      onPageChange={ordersPage.setPage}
-                    />
                   </>
                 )}
               </Card>

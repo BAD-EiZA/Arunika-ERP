@@ -6,13 +6,12 @@ import {
   Button,
   Card,
   EmptyState,
-  Field,
   FormGrid,
-  Input,
+  FormSection,
   ListPageShell,
   PageHeader,
   PaginationBar,
-  Select,
+  SearchInput,
   StatCard,
   Table,
 } from "@/components/ui";
@@ -23,10 +22,24 @@ import {
   useProductsQuery,
 } from "@/hooks/use-erp-queries";
 import { AppDropdown, toast } from "@/components/heroui-kit";
-import { formToObject } from "@/lib/api-client";
+import {
+  FormNumber,
+  FormSelect,
+  FormText,
+  useDiscardGuard,
+  useUnsavedChangesWarning,
+  useZodForm,
+} from "@/components/form-kit";
+import {
+  categorySchema,
+  productSchema,
+  toStringRecord,
+  type CategoryForm,
+  type ProductForm,
+} from "@/lib/schemas/master-data";
 import { formatIdr } from "@/lib/money";
 import { cn } from "@/lib/cn";
-import { FolderTree, Package, Plus, Search, Tags } from "lucide-react";
+import { FolderTree, Package, Plus, Tags } from "lucide-react";
 
 const PAGE_SIZE = 20;
 
@@ -75,23 +88,20 @@ export function ProductsClient() {
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              variant={formMode === "category" ? "primary" : "secondary"}
-              onClick={() =>
-                setFormMode((m) => (m === "category" ? "none" : "category"))
-              }
+              variant="secondary"
+              disabled={formMode !== "none"}
+              onClick={() => setFormMode("category")}
             >
               <Tags className="mr-1.5 size-4" />
-              {formMode === "category" ? "Tutup" : "Kategori"}
+              Kategori
             </Button>
             <Button
               type="button"
-              variant={formMode === "product" ? "secondary" : "primary"}
-              onClick={() =>
-                setFormMode((m) => (m === "product" ? "none" : "product"))
-              }
+              disabled={formMode !== "none"}
+              onClick={() => setFormMode("product")}
             >
               <Plus className="mr-1.5 size-4" />
-              {formMode === "product" ? "Tutup form" : "Tambah produk"}
+              Tambah produk
             </Button>
           </div>
         }
@@ -131,145 +141,26 @@ export function ProductsClient() {
 
             {formMode === "product" ? (
               <Card title="Tambah produk">
-                <form
-                  className="space-y-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const body = formToObject(e.currentTarget);
-                    createProduct.mutate(body, {
-                      onSuccess: () => {
-                        e.currentTarget.reset();
-                        setPage(1);
-                        setFormMode("none");
-                        toast.success("Produk disimpan");
-                      },
-                    });
+                <ProductCreateForm
+                  units={data.units}
+                  categories={data.categories}
+                  mutation={createProduct}
+                  onDone={() => {
+                    setPage(1);
+                    setFormMode("none");
                   }}
-                >
-                  <FormGrid>
-                    <Field label="SKU">
-                      <Input name="sku" required />
-                    </Field>
-                    <Field label="Nama">
-                      <Input name="name" required />
-                    </Field>
-                    <Field label="Satuan">
-                      <Select
-                        name="unitId"
-                        required
-                        defaultValue={data.units[0]?.id}
-                      >
-                        {data.units.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.symbol} — {u.name}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                    <Field label="Kategori">
-                      <Select name="categoryId" defaultValue="">
-                        <option value="">—</option>
-                        {data.categories.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                      </Select>
-                    </Field>
-                    <Field label="Harga beli">
-                      <Input
-                        name="purchasePrice"
-                        type="number"
-                        step="0.01"
-                        defaultValue="0"
-                      />
-                    </Field>
-                    <Field label="Harga jual">
-                      <Input
-                        name="salePrice"
-                        type="number"
-                        step="0.01"
-                        defaultValue="0"
-                      />
-                    </Field>
-                    <Field label="Min stok">
-                      <Input
-                        name="minStock"
-                        type="number"
-                        step="0.0001"
-                        defaultValue="0"
-                      />
-                    </Field>
-                    <Field label="Deskripsi">
-                      <Input name="description" />
-                    </Field>
-                  </FormGrid>
-                  <MutationError error={createProduct.error} />
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="submit"
-                      disabled={createProduct.isPending}
-                    >
-                      {createProduct.isPending
-                        ? "Menyimpan..."
-                        : "Simpan produk"}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => setFormMode("none")}
-                    >
-                      Batal
-                    </Button>
-                  </div>
-                </form>
+                  onCancel={() => setFormMode("none")}
+                />
               </Card>
             ) : null}
 
             {formMode === "category" ? (
               <Card title="Tambah kategori">
-                <form
-                  className="space-y-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const body = formToObject(e.currentTarget);
-                    createCategory.mutate(body, {
-                      onSuccess: () => {
-                        e.currentTarget.reset();
-                        setFormMode("none");
-                        toast.success("Kategori disimpan");
-                      },
-                    });
-                  }}
-                >
-                  <FormGrid>
-                    <Field label="Kode">
-                      <Input name="code" required />
-                    </Field>
-                    <Field label="Nama">
-                      <Input name="name" required />
-                    </Field>
-                  </FormGrid>
-                  <MutationError error={createCategory.error} />
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="submit"
-                      variant="secondary"
-                      disabled={createCategory.isPending}
-                    >
-                      {createCategory.isPending
-                        ? "Menyimpan..."
-                        : "Simpan kategori"}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => setFormMode("none")}
-                    >
-                      Batal
-                    </Button>
-                  </div>
-                </form>
+                <CategoryCreateForm
+                  mutation={createCategory}
+                  onDone={() => setFormMode("none")}
+                  onCancel={() => setFormMode("none")}
+                />
               </Card>
             ) : null}
 
@@ -278,15 +169,12 @@ export function ProductsClient() {
                 search ? `${visible.length} cocok` : data.total
               })`}
             >
-              <div className="relative mb-4 max-w-sm">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted" />
-                <Input
-                  className="pl-8"
-                  placeholder="Cari SKU / nama di halaman ini..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
+              <SearchInput
+                className="mb-4 max-w-sm"
+                placeholder="Cari SKU / nama di halaman ini..."
+                value={search}
+                onChange={setSearch}
+              />
 
               {visible.length === 0 ? (
                 <EmptyState
@@ -405,5 +293,215 @@ export function ProductsClient() {
         ) : null}
       </QueryBoundary>
     </ListPageShell>
+  );
+}
+
+type CreateMutation = {
+  mutate: (
+    body: Record<string, string>,
+    opts?: { onSuccess?: () => void },
+  ) => void;
+  isPending: boolean;
+  error: unknown;
+};
+
+function FormActions({
+  pending,
+  submitLabel,
+  isDirty,
+  onCancel,
+  variant,
+}: {
+  pending: boolean;
+  submitLabel: string;
+  isDirty: boolean;
+  onCancel: () => void;
+  variant?: "secondary";
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="submit" variant={variant} disabled={pending}>
+        {pending ? "Menyimpan..." : submitLabel}
+      </Button>
+      <Button type="button" variant="ghost" onClick={onCancel}>
+        Batal
+      </Button>
+      {isDirty ? (
+        <span className="text-xs text-muted">Ada perubahan belum disimpan</span>
+      ) : null}
+    </div>
+  );
+}
+
+function ProductCreateForm({
+  units,
+  categories,
+  mutation,
+  onDone,
+  onCancel,
+}: {
+  units: Array<{ id: string; name: string; symbol: string }>;
+  categories: Array<{ id: string; name: string }>;
+  mutation: CreateMutation;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const defaults: ProductForm = {
+    sku: "",
+    name: "",
+    unitId: units[0]?.id ?? "",
+    categoryId: "",
+    purchasePrice: 0,
+    salePrice: 0,
+    minStock: 0,
+    description: "",
+  };
+  const { control, handleSubmit, formState, watch } = useZodForm(
+    productSchema,
+    defaults,
+  );
+  useUnsavedChangesWarning(formState.isDirty);
+  const { guard, dialog } = useDiscardGuard(formState.isDirty);
+  const purchase = Number(watch("purchasePrice") ?? 0);
+  const sale = Number(watch("salePrice") ?? 0);
+  const margin = sale > 0 ? ((sale - purchase) / sale) * 100 : null;
+
+  const onSubmit = handleSubmit((values) => {
+    mutation.mutate(toStringRecord(values), {
+      onSuccess: () => {
+        toast.success(`Produk ${values.name} disimpan`);
+        onDone();
+      },
+    });
+  });
+
+  return (
+    <form className="space-y-3" noValidate onSubmit={onSubmit}>
+      <div className="space-y-6">
+        <FormSection
+          legend="Identitas produk"
+          description="Informasi dasar untuk mengenali produk."
+        >
+          <FormText
+            control={control}
+            name="sku"
+            label="SKU"
+            required
+            placeholder="mis. BRG-001"
+            hint="Kode unik produk, mis. BRG-001. Dipakai untuk pencarian cepat di POS dan dokumen."
+          />
+          <FormText control={control} name="name" label="Nama" required />
+          <FormSelect control={control} name="unitId" label="Satuan" required>
+            {units.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.symbol} — {u.name}
+              </option>
+            ))}
+          </FormSelect>
+          <FormSelect control={control} name="categoryId" label="Kategori">
+            <option value="">—</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </FormSelect>
+        </FormSection>
+        <FormSection
+          legend="Harga & stok"
+          description="Harga default saat membuat PO dan sales order."
+        >
+          <FormNumber
+            control={control}
+            name="purchasePrice"
+            label="Harga beli"
+            min={0}
+            currency
+            hideSteppers
+          />
+          <div className="space-y-1">
+            <FormNumber
+              control={control}
+              name="salePrice"
+              label="Harga jual"
+              min={0}
+              currency
+              hideSteppers
+            />
+            {margin !== null ? (
+              <p
+                className={cn(
+                  "text-xs",
+                  margin < 0 ? "text-danger" : "text-muted",
+                )}
+              >
+                Margin {margin.toLocaleString("id-ID", { maximumFractionDigits: 1 })}%
+                {margin < 0 ? " — harga jual di bawah harga beli" : ""}
+              </p>
+            ) : null}
+          </div>
+          <FormNumber
+            control={control}
+            name="minStock"
+            label="Min stok"
+            min={0}
+            hint="Jika saldo stok di bawah angka ini, produk ditandai “Menipis” di halaman Stok dan masuk saran MRP."
+          />
+          <FormText control={control} name="description" label="Deskripsi" />
+        </FormSection>
+      </div>
+      <MutationError error={mutation.error} />
+      <FormActions
+        pending={mutation.isPending}
+        submitLabel="Simpan produk"
+        isDirty={formState.isDirty}
+        onCancel={() => guard(onCancel)}
+      />
+      {dialog}
+    </form>
+  );
+}
+
+function CategoryCreateForm({
+  mutation,
+  onDone,
+  onCancel,
+}: {
+  mutation: CreateMutation;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const defaults: CategoryForm = { code: "", name: "" };
+  const { control, handleSubmit, formState } = useZodForm(
+    categorySchema,
+    defaults,
+  );
+  const { guard, dialog } = useDiscardGuard(formState.isDirty);
+
+  const onSubmit = handleSubmit((values) => {
+    mutation.mutate(toStringRecord(values), {
+      onSuccess: () => {
+        toast.success(`Kategori ${values.name} disimpan`);
+        onDone();
+      },
+    });
+  });
+
+  return (
+    <form className="space-y-3" noValidate onSubmit={onSubmit}>
+      <FormGrid>
+        <FormText control={control} name="code" label="Kode" required />
+        <FormText control={control} name="name" label="Nama" required />
+      </FormGrid>
+      <MutationError error={mutation.error} />
+      <FormActions
+        pending={mutation.isPending}
+        submitLabel="Simpan kategori"
+        variant="secondary"
+        isDirty={formState.isDirty}
+        onCancel={() => guard(onCancel)}
+      />
+      {dialog}
+    </form>
   );
 }

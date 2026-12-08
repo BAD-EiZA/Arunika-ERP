@@ -7,6 +7,7 @@ import {
   Card,
   EmptyState,
   Field,
+  FilterChips,
   FormGrid,
   Input,
   ListPageShell,
@@ -21,7 +22,6 @@ import {
 } from "@/hooks/use-erp-queries";
 import { formToObject } from "@/lib/api-client";
 import { formatIdr } from "@/lib/money";
-import { cn } from "@/lib/cn";
 import {
   CheckCircle2,
   FileEdit,
@@ -50,49 +50,6 @@ function budgetTone(
   if (s === "DRAFT") return "warning";
   if (s === "REJECTED" || s === "CANCELLED") return "danger";
   return "default";
-}
-
-function FilterChips<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  options: Array<{ id: T; label: string; count?: number }>;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((o) => {
-        const active = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onChange(o.id)}
-            className={cn(
-              "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-              active
-                ? "border-[#0F4C75] bg-[#0F4C75] text-white"
-                : "border-border/70 bg-white text-muted hover:border-[#0F4C75]/30 hover:text-[#0F4C75]",
-            )}
-          >
-            {o.label}
-            {typeof o.count === "number" ? (
-              <span
-                className={cn(
-                  "ml-1.5 tabular-nums",
-                  active ? "text-white/80" : "text-muted",
-                )}
-              >
-                {o.count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 export function BudgetClient() {
@@ -149,9 +106,10 @@ export function BudgetClient() {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              mutation.mutate(formToObject(e.currentTarget), {
+              const form = e.currentTarget;
+              mutation.mutate(formToObject(form), {
                 onSuccess: () => {
-                  e.currentTarget.reset();
+                  form.reset();
                   setShowCreate(false);
                 },
               });

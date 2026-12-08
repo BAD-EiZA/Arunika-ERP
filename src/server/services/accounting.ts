@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { nextDocumentNumber } from "@/lib/document-number";
 import { conflict, notFound, validationError } from "@/lib/errors";
-import { money, sumMoney, toPrismaMoney } from "@/lib/money";
+import { type Decimal, money, sumMoney, toPrismaMoney } from "@/lib/money";
 
 type Tx = Prisma.TransactionClient;
 
@@ -13,6 +13,82 @@ type JournalLineInput = {
   costCenterCode?: string;
   tag?: string;
 };
+
+type NormalizedLine = JournalLineInput & { accountCode: string; debit: Decimal; credit: Decimal };
+
+/**
+ * Shared posting invariant. Every journal writer and every fiscal-period status mutator must run
+ * inside one transaction and take this per-company transaction-scoped advisory lock BEFORE any
+ * ledger/period read, so read-then-write sequences (period check → insert, draft claim → post,
+ * close checklist → status flip) serialize across all writers. Re-check state after acquiring it.
+ */
+export async function lockLedger(tx: Tx, companyId: string) {
+  await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${`arunika:ledger:${companyId}`}, 0))`;
+}
+
+async function findPostingPeriod(tx: Tx, companyId: string, postingDate: Date, fiscalYearCloseId?: string) {
+  if (!Number.isFinite(postingDate.getTime())) throw validationError("Tanggal jurnal tidak valid");
+  const period = await tx.fiscalPeriod.findFirst({
+    where: {
+      fiscalYear: { companyId, ...(fiscalYearCloseId ? { id: fiscalYearCloseId } : {}) },
+      startDate: { lte: postingDate },
+      endDate: { gte: postingDate },
+    },
+    include: { fiscalYear: { select: { isClosed: true } } },
+  });
+  if (!period) throw validationError("Periode akuntansi tidak ditemukan");
+  if (period.fiscalYear.isClosed || period.status !== (fiscalYearCloseId ? "CLOSED" : "OPEN")) {
+    throw conflict("Periode akuntansi sudah ditutup atau terkunci");
+  }
+  return period;
+}
+
+function normalizeExchangeRate(input: NonNullable<JournalLineInput["debit"]>) {
+  const rate = parseMoney(input)?.toDecimalPlaces(8);
+  if (!rate?.gt(0)) throw validationError("Kurs harus > 0");
+  if (rate.gte("10000000000")) throw validationError("Kurs melebihi batas penyimpanan");
+  return rate.toFixed(8);
+}
+
+function parseMoney(value: unknown): Decimal | null {
+  try {
+    if (typeof value === "number" && !Number.isFinite(value)) return null;
+    const d = money(value as string | number);
+    return d.isFinite() ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Rejects malformed lines; drops empty ones; rounds each side to cents BEFORE any balance math. */
+function normalizeJournalLines(input: JournalLineInput[]): NormalizedLine[] {
+  const out: NormalizedLine[] = [];
+  input.forEach((l, i) => {
+    const invalid = (why: string) => validationError(`Nilai baris jurnal ke-${i + 1} tidak valid: ${why}`);
+    const accountCode = typeof l.accountCode === "string" ? l.accountCode.trim() : "";
+    if (!accountCode) throw invalid("kode akun wajib");
+    const debit = parseMoney(l.debit ?? 0);
+    const credit = parseMoney(l.credit ?? 0);
+    if (!debit || !credit) throw invalid("nominal bukan angka");
+    if (debit.lt(0) || credit.lt(0)) throw invalid("nominal negatif");
+    if (debit.gt(0) && credit.gt(0)) throw invalid("debit dan credit tidak boleh terisi bersamaan");
+    const d = debit.toDecimalPlaces(2);
+    const c = credit.toDecimalPlaces(2);
+    if (d.gte("10000000000000000") || c.gte("10000000000000000")) throw invalid("nominal melebihi batas penyimpanan");
+    if (d.isZero() && c.isZero()) return;
+    out.push({ ...l, accountCode, debit: d, credit: c });
+  });
+  return out;
+}
+
+function assertBalanced(lines: NormalizedLine[]) {
+  if (lines.length < 2) throw validationError("Jurnal minimal 2 baris");
+  const totalDebit = lines.reduce((acc, l) => acc.plus(l.debit), money(0));
+  const totalCredit = lines.reduce((acc, l) => acc.plus(l.credit), money(0));
+  if (!totalDebit.equals(totalCredit)) {
+    throw validationError(`Jurnal tidak seimbang: debit ${totalDebit} != credit ${totalCredit}`);
+  }
+}
 
 async function resolveCostCenters(
   tx: Tx,
@@ -35,24 +111,44 @@ async function resolveCostCenters(
   return map;
 }
 
-export async function postJournal(
+type JournalInput = {
+  companyId: string;
+  journalType?: string;
+  postingDate?: Date;
+  sourceModule: string;
+  sourceDocType: string;
+  sourceDocId: string;
+  description: string;
+  lines: JournalLineInput[];
+  idempotencyKey: string;
+  postedById?: string;
+  currency?: string;
+  exchangeRate?: string | number;
+  status?: "DRAFT" | "POSTED";
+};
+
+export async function postJournal(tx: Tx, input: JournalInput) {
+  await lockLedger(tx, input.companyId);
+  return createJournalUnderLock(tx, input);
+}
+
+// Dedicated year-close writer. Called only by closeFiscalYear under its ledger lock,
+// after the checklist and before the year flag. Ordinary callers cannot opt in via journalType.
+export function postFiscalYearClosingJournal(
   tx: Tx,
-  input: {
-    companyId: string;
-    journalType?: string;
-    postingDate?: Date;
-    sourceModule: string;
-    sourceDocType: string;
-    sourceDocId: string;
-    description: string;
-    lines: JournalLineInput[];
-    idempotencyKey: string;
-    postedById?: string;
-    currency?: string;
-    exchangeRate?: string | number;
-    status?: "DRAFT" | "POSTED";
-  },
+  input: Pick<JournalInput, "companyId" | "postingDate" | "description" | "lines" | "postedById"> & { fiscalYearId: string },
 ) {
+  return createJournalUnderLock(tx, {
+    ...input,
+    journalType: "YEAR_END",
+    sourceModule: "closing",
+    sourceDocType: "FiscalYearClose",
+    sourceDocId: input.fiscalYearId,
+    idempotencyKey: `yec:${input.fiscalYearId}`,
+  }, input.fiscalYearId);
+}
+
+async function createJournalUnderLock(tx: Tx, input: JournalInput, fiscalYearCloseId?: string) {
   if (input.idempotencyKey) {
     const existing = await tx.journal.findUnique({
       where: {
@@ -62,38 +158,26 @@ export async function postJournal(
         },
       },
     });
-    if (existing) return existing;
+    if (existing) {
+      if (fiscalYearCloseId) {
+        // An open fiscal year must not already have a closing receipt. Never
+        // bless a legacy partial close or a key collision as a successful close.
+        throw conflict("Kunci jurnal tutup tahun sudah digunakan");
+      }
+      return existing;
+    }
   }
 
-  const lines = input.lines.filter((l) => {
-    const debit = money(l.debit == null ? 0 : l.debit);
-    const credit = money(l.credit == null ? 0 : l.credit);
-    return debit.gt(0) || credit.gt(0);
-  });
-  if (lines.length < 2) {
-    throw validationError("Jurnal minimal 2 baris");
-  }
-
-  const totalDebit = sumMoney(lines.map((l) => l.debit ?? 0));
-  const totalCredit = sumMoney(lines.map((l) => l.credit ?? 0));
-  if (!totalDebit.equals(totalCredit)) {
-    throw validationError(
-      `Jurnal tidak seimbang: debit ${totalDebit} != credit ${totalCredit}`,
-    );
-  }
-
+  const lines = normalizeJournalLines(input.lines);
+  assertBalanced(lines);
+  const rate = normalizeExchangeRate(input.exchangeRate ?? 1);
   const status = input.status ?? "POSTED";
   const postingDate = input.postingDate ?? new Date();
-  const period = await tx.fiscalPeriod.findFirst({
-    where: {
-      fiscalYear: { companyId: input.companyId },
-      startDate: { lte: postingDate },
-      endDate: { gte: postingDate },
-    },
-  });
-  if (status === "POSTED" && period && period.status !== "OPEN") {
-    throw conflict("Periode akuntansi sudah ditutup");
-  }
+  if (!Number.isFinite(postingDate.getTime())) throw validationError("Tanggal jurnal tidak valid");
+  // Drafts have no authoritative period until posting. Close checks their posting dates.
+  const period = status === "POSTED"
+    ? await findPostingPeriod(tx, input.companyId, postingDate, fiscalYearCloseId)
+    : undefined;
 
   const accountCodes = [...new Set(lines.map((l) => l.accountCode))];
   const accounts = await tx.account.findMany({
@@ -107,8 +191,6 @@ export async function postJournal(
   }
 
   const ccMap = await resolveCostCenters(tx, input.companyId, lines);
-  const rate = money(input.exchangeRate ?? 1);
-  if (rate.lte(0)) throw validationError("Kurs harus > 0");
 
   const number = await nextDocumentNumber(tx, input.companyId, "JE");
 
@@ -121,7 +203,7 @@ export async function postJournal(
       documentDate: postingDate,
       fiscalPeriodId: period?.id,
       currency: input.currency || "IDR",
-      exchangeRate: toPrismaMoney(rate),
+      exchangeRate: rate,
       sourceModule: input.sourceModule,
       sourceDocType: input.sourceDocType,
       sourceDocId: input.sourceDocId,
@@ -133,8 +215,8 @@ export async function postJournal(
       lines: {
         create: lines.map((l) => ({
           accountId: accountByCode.get(l.accountCode)!.id,
-          debit: toPrismaMoney(money(l.debit ?? 0)),
-          credit: toPrismaMoney(money(l.credit ?? 0)),
+          debit: toPrismaMoney(l.debit),
+          credit: toPrismaMoney(l.credit),
           description: l.description,
           costCenterId: l.costCenterCode
             ? ccMap.get(l.costCenterCode.trim())
@@ -182,7 +264,7 @@ export async function postFromRule(
   });
 
   if (!rule || rule.versions.length === 0) {
-    return null;
+    throw validationError(`Aturan posting ${input.sourceEvent} tidak ditemukan`);
   }
 
   const config = rule.versions[0].config as {
@@ -211,7 +293,7 @@ export async function postFromRule(
         { accountCode: "4100", credit: base },
         ...(tax.gt(0) ? [{ accountCode: "2120", credit: tax }] : []),
       ],
-    }).catch(() => null);
+    });
   }
 
   if (input.sourceEvent === "supplier_bill.open") {
@@ -228,7 +310,7 @@ export async function postFromRule(
         ...(tax.gt(0) ? [{ accountCode: "1140", debit: tax }] : []),
         { accountCode: "2100", credit: gross },
       ],
-    }).catch(() => null);
+    });
   }
 
   if (input.sourceEvent === "credit_note.issue") {
@@ -245,7 +327,7 @@ export async function postFromRule(
         ...(tax.gt(0) ? [{ accountCode: "2120", debit: tax }] : []),
         { accountCode: "1120", credit: gross },
       ],
-    }).catch(() => null);
+    });
   }
 
   if (input.sourceEvent === "debit_note.issue") {
@@ -261,7 +343,7 @@ export async function postFromRule(
         { accountCode: "2100", debit: base },
         { accountCode: "1130", credit: base },
       ],
-    }).catch(() => null);
+    });
   }
 
   // delivery_order.post: COGS with optional variance lines
@@ -299,7 +381,7 @@ export async function postFromRule(
       lines,
       idempotencyKey: input.idempotencyKey,
       postedById: input.postedById,
-    }).catch(() => null);
+    });
   }
 
   const lines = config.lines.map((l) => {
@@ -311,20 +393,16 @@ export async function postFromRule(
     };
   });
 
-  try {
-    return await postJournal(tx, {
-      companyId: input.companyId,
-      sourceModule: "auto",
-      sourceDocType: input.sourceDocType,
-      sourceDocId: input.sourceDocId,
-      description: input.description,
-      lines,
-      idempotencyKey: input.idempotencyKey,
-      postedById: input.postedById,
-    });
-  } catch {
-    return null;
-  }
+  return postJournal(tx, {
+    companyId: input.companyId,
+    sourceModule: "auto",
+    sourceDocType: input.sourceDocType,
+    sourceDocId: input.sourceDocId,
+    description: input.description,
+    lines,
+    idempotencyKey: input.idempotencyKey,
+    postedById: input.postedById,
+  });
 }
 
 export async function postManualJournal(input: {
@@ -373,28 +451,11 @@ export async function saveDraftJournal(input: {
 
   if (input.journalId) {
     return prisma.$transaction(async (tx) => {
-      const existing = await tx.journal.findFirst({
-        where: {
-          id: input.journalId,
-          companyId: input.companyId,
-          status: "DRAFT",
-        },
-      });
-      if (!existing) throw notFound("Draft jurnal tidak ditemukan");
-
-      const lines = input.lines.filter((l) => {
-        const debit = money(l.debit == null ? 0 : l.debit);
-        const credit = money(l.credit == null ? 0 : l.credit);
-        return debit.gt(0) || credit.gt(0);
-      });
-      if (lines.length < 2) throw validationError("Jurnal minimal 2 baris");
-      const totalDebit = sumMoney(lines.map((l) => l.debit ?? 0));
-      const totalCredit = sumMoney(lines.map((l) => l.credit ?? 0));
-      if (!totalDebit.equals(totalCredit)) {
-        throw validationError(
-          `Jurnal tidak seimbang: debit ${totalDebit} != credit ${totalCredit}`,
-        );
-      }
+      await lockLedger(tx, input.companyId);
+      const existing = await readDraft(tx, input.companyId, input.journalId!);
+      const lines = normalizeJournalLines(input.lines);
+      assertBalanced(lines);
+      const rate = normalizeExchangeRate(input.exchangeRate ?? existing.exchangeRate);
 
       const accountCodes = [...new Set(lines.map((l) => l.accountCode))];
       const accounts = await tx.account.findMany({
@@ -408,22 +469,23 @@ export async function saveDraftJournal(input: {
       }
       const ccMap = await resolveCostCenters(tx, input.companyId, lines);
       const postingDate = input.postingDate ?? existing.postingDate;
+      if (!Number.isFinite(postingDate.getTime())) throw validationError("Tanggal jurnal tidak valid");
 
       await tx.journalLine.deleteMany({ where: { journalId: existing.id } });
       return tx.journal.update({
-        where: { id: existing.id },
+        where: { id: existing.id, companyId: input.companyId, status: "DRAFT" },
         data: {
           description: input.description || existing.description,
           postingDate,
+          documentDate: postingDate,
+          fiscalPeriodId: null,
           currency: input.currency || existing.currency,
-          exchangeRate: toPrismaMoney(
-            money(input.exchangeRate ?? existing.exchangeRate),
-          ),
+          exchangeRate: rate,
           lines: {
             create: lines.map((l) => ({
               accountId: accountByCode.get(l.accountCode)!.id,
-              debit: toPrismaMoney(money(l.debit ?? 0)),
-              credit: toPrismaMoney(money(l.credit ?? 0)),
+              debit: toPrismaMoney(l.debit),
+              credit: toPrismaMoney(l.credit),
               description: l.description,
               costCenterId: l.costCenterCode
                 ? ccMap.get(l.costCenterCode.trim())
@@ -440,6 +502,13 @@ export async function saveDraftJournal(input: {
   return postManualJournal({ ...input, status: "DRAFT" });
 }
 
+async function readDraft(tx: Tx, companyId: string, id: string) {
+  const draft = await tx.journal.findFirst({ where: { id, companyId }, include: { lines: true } });
+  if (!draft) throw notFound("Draft jurnal tidak ditemukan");
+  if (draft.status !== "DRAFT") throw conflict("Jurnal bukan draft");
+  return draft;
+}
+
 export async function postDraftJournal(input: {
   companyId: string;
   userId: string;
@@ -447,35 +516,21 @@ export async function postDraftJournal(input: {
 }) {
   const { prisma } = await import("@/lib/db");
   return prisma.$transaction(async (tx) => {
-    const draft = await tx.journal.findFirst({
-      where: {
-        id: input.journalId,
-        companyId: input.companyId,
-        status: "DRAFT",
-      },
-      include: { lines: true },
-    });
-    if (!draft) throw notFound("Draft jurnal tidak ditemukan");
-    if (draft.lines.length < 2) throw validationError("Jurnal minimal 2 baris");
-
-    const period = await tx.fiscalPeriod.findFirst({
-      where: {
-        fiscalYear: { companyId: input.companyId },
-        startDate: { lte: draft.postingDate },
-        endDate: { gte: draft.postingDate },
-      },
-    });
-    if (period && period.status !== "OPEN") {
-      throw conflict("Periode akuntansi sudah ditutup");
-    }
+    await lockLedger(tx, input.companyId);
+    const draft = await readDraft(tx, input.companyId, input.journalId);
+    assertBalanced(normalizeJournalLines(draft.lines.map(({ accountId, debit, credit }) => ({
+      accountCode: accountId, debit, credit,
+    }))));
+    normalizeExchangeRate(draft.exchangeRate);
+    const period = await findPostingPeriod(tx, input.companyId, draft.postingDate);
 
     return tx.journal.update({
-      where: { id: draft.id },
+      where: { id: draft.id, companyId: input.companyId, status: "DRAFT" },
       data: {
         status: "POSTED",
         postedById: input.userId,
         postedAt: new Date(),
-        fiscalPeriodId: period?.id ?? draft.fiscalPeriodId,
+        fiscalPeriodId: period.id,
       },
       include: { lines: { include: { account: true, costCenter: true } } },
     });
@@ -491,6 +546,7 @@ export async function reverseJournal(input: {
   const { prisma } = await import("@/lib/db");
 
   return prisma.$transaction(async (tx) => {
+    await lockLedger(tx, input.companyId);
     const original = await tx.journal.findFirst({
       where: { id: input.journalId, companyId: input.companyId },
       include: {
@@ -501,12 +557,19 @@ export async function reverseJournal(input: {
     if (original.status !== "POSTED") {
       throw conflict("Hanya jurnal POSTED yang bisa direverse");
     }
+    if (original.sourceDocType === "FiscalYearClose" && original.sourceModule === "closing") {
+      throw conflict("Jurnal tutup tahun tidak dapat direverse");
+    }
+    // Subledger must move through its own service, not a bare GL reversal.
+    if (original.sourceDocType && ["CreditNote", "CustomerPayment", "SupplierPayment"].includes(original.sourceDocType)) {
+      throw conflict("Jurnal subledger harus direverse dari dokumen sumber");
+    }
     const existing = await tx.journal.findFirst({
       where: { companyId: input.companyId, reversalOfId: original.id },
     });
     if (existing) throw conflict("Jurnal sudah direverse");
 
-    const reverse = await postJournal(tx, {
+    const reverse = await createJournalUnderLock(tx, {
       companyId: input.companyId,
       journalType: "REVERSAL",
       postingDate: new Date(),

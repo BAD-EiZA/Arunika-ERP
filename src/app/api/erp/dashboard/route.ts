@@ -1,4 +1,5 @@
 import { requireTenant } from "@/lib/auth";
+import { hasPermission } from "@/lib/permissions";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 
@@ -21,6 +22,7 @@ function lastNMonths(n: number) {
 export async function GET() {
   return withApiHandler(async () => {
     const ctx = await requireTenant();
+    const can = (permission: Parameters<typeof hasPermission>[1]) => hasPermission(ctx.permissions, permission);
     const companyId = ctx.companyId;
     const months = lastNMonths(6);
     const from = new Date(`${months[0]}-01T00:00:00.000Z`);
@@ -42,68 +44,71 @@ export async function GET() {
       arAgg,
       apAgg,
     ] = await Promise.all([
-      prisma.product.count({ where: { companyId, isArchived: false } }),
-      prisma.customer.count({ where: { companyId, isArchived: false } }),
-      prisma.supplier.count({ where: { companyId, isArchived: false } }),
-      prisma.purchaseOrder.count({
+      can("product:view") ? prisma.product.count({ where: { companyId, isArchived: false } }) : 0,
+      can("customer:view") ? prisma.customer.count({ where: { companyId, isArchived: false } }) : 0,
+      can("supplier:view") ? prisma.supplier.count({ where: { companyId, isArchived: false } }) : 0,
+      can("purchase_order:view") ? prisma.purchaseOrder.count({
         where: {
           companyId,
           status: { in: ["APPROVED", "SENT", "PARTIALLY_RECEIVED"] },
         },
-      }),
-      prisma.salesOrder.count({
+      }) : 0,
+      can("sales_order:view") ? prisma.salesOrder.count({
         where: {
           companyId,
           status: { in: ["APPROVED", "CONFIRMED", "PARTIALLY_DELIVERED"] },
         },
-      }),
-      prisma.stockBalance.findMany({
+      }) : 0,
+      can("stock:view") ? prisma.stockBalance.findMany({
         where: { companyId },
-        include: { product: true, warehouse: true },
+        include: {
+          product: { select: { sku: true, name: true } },
+          warehouse: { select: { code: true } },
+        },
         take: 10,
         orderBy: { updatedAt: "desc" },
-      }),
-      prisma.salesInvoice.findMany({
+      }) : [],
+      can("invoice:view") ? prisma.salesInvoice.findMany({
         where: {
           companyId,
           status: { in: ["ISSUED", "PARTIALLY_PAID", "OVERDUE"] },
         },
         take: 5,
         orderBy: { createdAt: "desc" },
-      }),
-      prisma.supplierBill.findMany({
+      }) : [],
+      can("supplier_bill:view") ? prisma.supplierBill.findMany({
         where: {
           companyId,
           status: { in: ["OPEN", "PARTIALLY_PAID", "OVERDUE"] },
         },
         take: 5,
         orderBy: { createdAt: "desc" },
-      }),
-      prisma.salesInvoice.findMany({
+      }) : [],
+      can("invoice:view") ? prisma.salesInvoice.findMany({
         where: {
           companyId,
           invoiceDate: { gte: from },
           status: { notIn: ["CANCELLED", "VOID"] },
         },
         select: { invoiceDate: true, total: true },
-      }),
-      prisma.supplierBill.findMany({
+      }) : [],
+      can("supplier_bill:view") ? prisma.supplierBill.findMany({
         where: {
           companyId,
           invoiceDate: { gte: from },
           status: { notIn: ["CANCELLED", "VOID"] },
         },
         select: { invoiceDate: true, total: true },
-      }),
-      prisma.salesOrder.findMany({
+      }) : [],
+      can("sales_order:view") ? prisma.salesOrder.findMany({
         where: { companyId, orderDate: { gte: from } },
         select: { status: true },
-      }),
-      prisma.purchaseOrder.findMany({
+      }) : [],
+      can("purchase_order:view") ? prisma.purchaseOrder.findMany({
         where: { companyId, orderDate: { gte: from } },
         select: { status: true },
-      }),
-      prisma.stockBalance.findMany({
+      }) : [],
+      can("stock:view") ? prisma.stockBalance.findMany({
         where: { companyId },
         select: {
           quantityOnHand: true,
@@ -112,21 +117,21 @@ export async function GET() {
         },
         orderBy: { quantityOnHand: "desc" },
         take: 8,
-      }),
-      prisma.salesInvoice.aggregate({
+      }) : [],
+      can("invoice:view") ? prisma.salesInvoice.aggregate({
         where: {
           companyId,
           status: { in: ["ISSUED", "PARTIALLY_PAID", "OVERDUE", "OPEN"] },
         },
         _sum: { balance: true },
-      }),
-      prisma.supplierBill.aggregate({
+      }) : { _sum: { balance: null } },
+      can("supplier_bill:view") ? prisma.supplierBill.aggregate({
         where: {
           companyId,
           status: { in: ["OPEN", "PARTIALLY_PAID", "OVERDUE"] },
         },
         _sum: { balance: true },
-      }),
+      }) : { _sum: { balance: null } },
     ]);
 
     const salesByMonth: Record<string, number> = Object.fromEntries(

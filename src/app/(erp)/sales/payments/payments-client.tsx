@@ -11,7 +11,6 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -21,7 +20,6 @@ import {
   useCustomerPaymentMutation,
   useCustomerPaymentsQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
 import {
@@ -66,8 +64,7 @@ export function CustomerPaymentsClient() {
     };
   }, [openInvoices, payments]);
 
-  const paymentsPage = useClientPage(payments, 20);
-
+  
   return (
     <ListPageShell>
       <PageHeader
@@ -204,8 +201,8 @@ export function CustomerPaymentsClient() {
               </Card>
             ) : null}
 
-            <Card title={`Riwayat (${paymentsPage.total})`}>
-              {paymentsPage.total === 0 ? (
+            <Card title={`Riwayat (${payments.length})`}>
+              {payments.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Banknote}
@@ -229,7 +226,7 @@ export function CustomerPaymentsClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="payments-payments" exportFileName="payments-payments"
                     headers={[
                       "Nomor",
                       "Pelanggan",
@@ -238,7 +235,7 @@ export function CustomerPaymentsClient() {
                       "Tanggal",
                     ]}
                   >
-                    {paymentsPage.items.map((p) => (
+                    {payments.map((p) => (
                       <tr key={p.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {p.number}
@@ -256,13 +253,6 @@ export function CustomerPaymentsClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={paymentsPage.page}
-                    totalPages={paymentsPage.totalPages}
-                    total={paymentsPage.total}
-                    limit={paymentsPage.limit}
-                    onPageChange={paymentsPage.setPage}
-                  />
                 </>
               )}
             </Card>

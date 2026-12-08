@@ -7,21 +7,20 @@ import {
   Card,
   EmptyState,
   Field,
+  FilterChips,
   FormGrid,
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
-  Table,
 } from "@/components/ui";
 import { MutationError, QueryBoundary } from "@/components/query-state";
 import {
   useInvoicesQuery,
   useIssueInvoiceMutation,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
+import { DataTable, type DataColumn } from "@/components/data-table";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
 import { cn } from "@/lib/cn";
@@ -58,49 +57,6 @@ function invTone(
   if (s === "PARTIAL" || s === "OPEN" || s === "POSTED") return "warning";
   if (s === "VOID" || s === "CANCELLED") return "danger";
   return "default";
-}
-
-function FilterChips<T extends string>({
-  value,
-  onChange,
-  options,
-}: {
-  value: T;
-  onChange: (v: T) => void;
-  options: Array<{ id: T; label: string; count?: number }>;
-}) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {options.map((o) => {
-        const active = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => onChange(o.id)}
-            className={cn(
-              "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
-              active
-                ? "border-[#0F4C75] bg-[#0F4C75] text-white"
-                : "border-border/70 bg-white text-muted hover:border-[#0F4C75]/30 hover:text-[#0F4C75]",
-            )}
-          >
-            {o.label}
-            {typeof o.count === "number" ? (
-              <span
-                className={cn(
-                  "ml-1.5 tabular-nums",
-                  active ? "text-white/80" : "text-muted",
-                )}
-              >
-                {o.count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 export function InvoicesClient() {
@@ -140,7 +96,82 @@ export function InvoicesClient() {
     });
   }, [invoices, filter]);
 
-  const invoicesPage = useClientPage(filtered, 20);
+  const invoiceColumns = useMemo<DataColumn<(typeof invoices)[number]>[]>(
+    () => [
+      {
+        id: "number",
+        header: "Nomor",
+        value: (inv) => inv.number,
+        hideable: false,
+        cell: (inv) => (
+          <a
+            className="font-medium text-[#0F4C75] underline decoration-[#0F4C75]/30 underline-offset-2 hover:decoration-[#0F4C75]"
+            href={`/api/erp/pdf/invoice/${inv.id}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {inv.number}
+          </a>
+        ),
+      },
+      { id: "customer", header: "Pelanggan", value: (inv) => inv.customer.name },
+      {
+        id: "total",
+        header: "Total",
+        align: "right",
+        value: (inv) => Number(inv.total) || 0,
+        cell: (inv) => formatIdr(inv.total),
+      },
+      {
+        id: "balance",
+        header: "Saldo",
+        align: "right",
+        value: (inv) => Number(inv.balance) || 0,
+        cell: (inv) => {
+          const bal = Number(inv.balance) || 0;
+          const overdue = isOverdue(inv.dueDate, inv.balance);
+          return (
+            <span
+              className={cn(
+                bal > 0 ? "font-semibold text-foreground" : "text-muted",
+                overdue && "text-danger",
+              )}
+            >
+              {formatIdr(inv.balance)}
+            </span>
+          );
+        },
+      },
+      {
+        id: "status",
+        header: "Status",
+        value: (inv) => (isOverdue(inv.dueDate, inv.balance) ? "OVERDUE" : inv.status),
+        cell: (inv) => {
+          const overdue = isOverdue(inv.dueDate, inv.balance);
+          return (
+            <Badge tone={invTone(inv.status, overdue)}>
+              {overdue ? "OVERDUE" : inv.status}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "dueDate",
+        header: "Jatuh tempo",
+        value: (inv) => inv.dueDate ?? "",
+        cell: (inv) => (
+          <span
+            className={cn(
+              isOverdue(inv.dueDate, inv.balance) && "font-medium text-danger",
+            )}
+          >
+            {formatDateId(inv.dueDate)}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
 
   return (
     <ListPageShell>
@@ -234,7 +265,7 @@ export function InvoicesClient() {
                           ))}
                         </Select>
                       </Field>
-                      <Field label="Tarif PPN %">
+                      <Field label="Tarif PPN %" hint="Persentase PPN keluaran yang dikenakan pada invoice ini. Kosongkan atau isi 0 untuk transaksi non-PPN.">
                         <Input
                           name="taxRate"
                           type="number"
@@ -262,10 +293,7 @@ export function InvoicesClient() {
               <div className="mb-4">
                 <FilterChips
                   value={filter}
-                  onChange={(v) => {
-                    setFilter(v);
-                    invoicesPage.setPage(1);
-                  }}
+                  onChange={setFilter}
                   options={[
                     { id: "ALL" as const, label: "Semua", count: invoices.length },
                     {
@@ -287,7 +315,7 @@ export function InvoicesClient() {
                 />
               </div>
 
-              {invoicesPage.total === 0 ? (
+              {filtered.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Receipt}
@@ -314,75 +342,17 @@ export function InvoicesClient() {
                   }
                 />
               ) : (
-                <>
-                  <Table
-                    headers={[
-                      "Nomor",
-                      "Pelanggan",
-                      "Total",
-                      "Saldo",
-                      "Status",
-                      "Jatuh tempo",
-                    ]}
-                  >
-                    {invoicesPage.items.map((inv) => {
-                      const bal = Number(inv.balance) || 0;
-                      const overdue = isOverdue(inv.dueDate, inv.balance);
-                      return (
-                        <tr
-                          key={inv.id}
-                          className={cn(overdue && "bg-red-50/60")}
-                        >
-                          <td className="px-3 py-2">
-                            <a
-                              className="font-medium text-[#0F4C75] underline decoration-[#0F4C75]/30 underline-offset-2 hover:decoration-[#0F4C75]"
-                              href={`/api/erp/pdf/invoice/${inv.id}`}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              {inv.number}
-                            </a>
-                          </td>
-                          <td className="px-3 py-2">{inv.customer.name}</td>
-                          <td className="px-3 py-2 tabular-nums">
-                            {formatIdr(inv.total)}
-                          </td>
-                          <td
-                            className={cn(
-                              "px-3 py-2 tabular-nums font-semibold",
-                              bal > 0
-                                ? "text-[#0F4C75]"
-                                : "text-muted font-normal",
-                              overdue && "text-red-700",
-                            )}
-                          >
-                            {formatIdr(inv.balance)}
-                          </td>
-                          <td className="px-3 py-2">
-                            <Badge tone={invTone(inv.status, overdue)}>
-                              {overdue ? "OVERDUE" : inv.status}
-                            </Badge>
-                          </td>
-                          <td
-                            className={cn(
-                              "px-3 py-2",
-                              overdue && "font-medium text-red-700",
-                            )}
-                          >
-                            {formatDateId(inv.dueDate)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </Table>
-                  <PaginationBar
-                    page={invoicesPage.page}
-                    totalPages={invoicesPage.totalPages}
-                    total={invoicesPage.total}
-                    limit={invoicesPage.limit}
-                    onPageChange={invoicesPage.setPage}
-                  />
-                </>
+                <DataTable
+                  aria-label="Daftar invoice"
+                  data={filtered}
+                  columns={invoiceColumns}
+                  getRowId={(inv) => inv.id}
+                  searchable
+                  searchPlaceholder="Cari nomor / pelanggan…"
+                  pageSize={20}
+                  storageKey="invoices"
+                  exportFileName="invoice-penjualan"
+                />
               )}
             </Card>
           </>

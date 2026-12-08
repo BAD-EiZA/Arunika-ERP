@@ -252,7 +252,7 @@ export async function actionCreateBill(formData: FormData) {
       companyId: ctx.companyId,
       userId: ctx.user.id,
       supplierId: formStr(formData, "supplierId"),
-      purchaseOrderId: formStr(formData, "purchaseOrderId") || undefined,
+      purchaseOrderId: formStr(formData, "purchaseOrderId"),
       supplierInvoiceNo: formStr(formData, "supplierInvoiceNo") || undefined,
       items: [
         {
@@ -651,63 +651,4 @@ export async function actionExportTax(formData: FormData) {
 
 export async function actionClearCompany() {
   await clearActiveCompanyId();
-}
-
-export async function getDashboardData() {
-  const ctx = await requireTenant();
-  const companyId = ctx.companyId;
-  const [
-    productCount,
-    customerCount,
-    supplierCount,
-    openPo,
-    openSo,
-    stockRows,
-    salesInvoices,
-    supplierBills,
-  ] = await Promise.all([
-    prisma.product.count({ where: { companyId, isArchived: false } }),
-    prisma.customer.count({ where: { companyId, isArchived: false } }),
-    prisma.supplier.count({ where: { companyId, isArchived: false } }),
-    prisma.purchaseOrder.count({
-      where: {
-        companyId,
-        status: { in: ["APPROVED", "SENT", "PARTIALLY_RECEIVED"] },
-      },
-    }),
-    prisma.salesOrder.count({
-      where: {
-        companyId,
-        status: { in: ["APPROVED", "CONFIRMED", "PARTIALLY_DELIVERED"] },
-      },
-    }),
-    prisma.stockBalance.findMany({
-      where: { companyId },
-      include: { product: true, warehouse: true },
-      take: 10,
-      orderBy: { updatedAt: "desc" },
-    }),
-    prisma.salesInvoice.findMany({
-      where: { companyId, status: { in: ["ISSUED", "PARTIALLY_PAID", "OVERDUE"] } },
-      take: 5,
-      orderBy: { createdAt: "desc" },
-    }),
-    prisma.supplierBill.findMany({
-      where: { companyId, status: { in: ["OPEN", "PARTIALLY_PAID", "OVERDUE"] } },
-      take: 5,
-      orderBy: { createdAt: "desc" },
-    }),
-  ]);
-
-  return {
-    ctx,
-    productCount,
-    customerCount,
-    supplierCount,
-    openPo,
-    openSo,
-    stockRows,
-    salesInvoices,
-    supplierBills,
-  };
 }

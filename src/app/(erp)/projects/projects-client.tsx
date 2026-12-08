@@ -11,7 +11,7 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
+  ProgressMeter,
   Select,
   StatCard,
   Table,
@@ -21,7 +21,6 @@ import {
   useProjectsMutation,
   useProjectsQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formToObject } from "@/lib/api-client";
 import { formatIdr } from "@/lib/money";
 import {
@@ -81,8 +80,7 @@ export function ProjectsClient() {
   const [profit, setProfit] = useState<Record<string, string> | null>(null);
   const [formMode, setFormMode] = useState<FormMode>("none");
   const projects = data?.projects ?? [];
-  const projectsPage = useClientPage(projects, 20);
-
+  
   const stats = useMemo(() => {
     let budget = 0;
     let actual = 0;
@@ -185,14 +183,15 @@ export function ProjectsClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const form = e.currentTarget;
                     mutation.mutate(
                       {
                         action: "create",
-                        ...formToObject(e.currentTarget),
+                        ...formToObject(form),
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -258,7 +257,8 @@ export function ProjectsClient() {
                     className="space-y-3"
                     onSubmit={(e) => {
                       e.preventDefault();
-                      const body = formToObject(e.currentTarget);
+                      const form = e.currentTarget;
+                      const body = formToObject(form);
                       mutation.mutate(
                         {
                           action: "task",
@@ -269,7 +269,7 @@ export function ProjectsClient() {
                         },
                         {
                           onSuccess: () => {
-                            e.currentTarget.reset();
+                            form.reset();
                             setFormMode("none");
                           },
                         },
@@ -334,14 +334,15 @@ export function ProjectsClient() {
                     className="space-y-3"
                     onSubmit={(e) => {
                       e.preventDefault();
+                      const form = e.currentTarget;
                       mutation.mutate(
                         {
                           action: "timesheet",
-                          ...formToObject(e.currentTarget),
+                          ...formToObject(form),
                         },
                         {
                           onSuccess: () => {
-                            e.currentTarget.reset();
+                            form.reset();
                             setFormMode("none");
                           },
                         },
@@ -422,14 +423,15 @@ export function ProjectsClient() {
                     className="space-y-3"
                     onSubmit={(e) => {
                       e.preventDefault();
+                      const form = e.currentTarget;
                       mutation.mutate(
                         {
                           action: "expense",
-                          ...formToObject(e.currentTarget),
+                          ...formToObject(form),
                         },
                         {
                           onSuccess: () => {
-                            e.currentTarget.reset();
+                            form.reset();
                             setFormMode("none");
                           },
                         },
@@ -479,8 +481,8 @@ export function ProjectsClient() {
               </Card>
             ) : null}
 
-            <Card title={`Daftar project (${projectsPage.total})`}>
-              {projectsPage.total === 0 ? (
+            <Card title={`Daftar project (${projects.length})`}>
+              {projects.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Briefcase}
@@ -499,18 +501,18 @@ export function ProjectsClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="projects-projects" exportFileName="projects-projects"
                     headers={[
                       "Kode",
                       "Nama",
                       "Budget",
-                      "Actual",
+                      "Actual vs budget",
                       "Status",
                       "Tasks",
                       "Aksi",
                     ]}
                   >
-                    {projectsPage.items.map((p) => (
+                    {projects.map((p) => (
                       <tr key={p.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {p.code}
@@ -519,8 +521,19 @@ export function ProjectsClient() {
                         <td className="px-3 py-2 tabular-nums">
                           {formatIdr(p.budgetAmount)}
                         </td>
-                        <td className="px-3 py-2 font-semibold tabular-nums text-[#0F4C75]">
-                          {formatIdr(p.actualCost)}
+                        <td className="min-w-[160px] px-3 py-2">
+                          <div className="font-semibold tabular-nums text-foreground">
+                            {formatIdr(p.actualCost)}
+                          </div>
+                          {Number(p.budgetAmount) > 0 ? (
+                            <ProgressMeter
+                              inverse
+                              className="mt-1"
+                              aria-label={`Pemakaian budget ${p.code}`}
+                              value={Number(p.actualCost) || 0}
+                              max={Number(p.budgetAmount)}
+                            />
+                          ) : null}
                         </td>
                         <td className="px-3 py-2">
                           <Badge tone={projTone(p.status)}>{p.status}</Badge>
@@ -573,13 +586,6 @@ export function ProjectsClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={projectsPage.page}
-                    totalPages={projectsPage.totalPages}
-                    total={projectsPage.total}
-                    limit={projectsPage.limit}
-                    onPageChange={projectsPage.setPage}
-                  />
                 </>
               )}
             </Card>

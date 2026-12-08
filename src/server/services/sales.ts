@@ -18,6 +18,41 @@ import {
 } from "@/server/services/inventory";
 import { notifyUser } from "@/server/services/notifications";
 
+export function isInvoiceOverdue(invoice: {
+  status: string;
+  dueDate: Date | null;
+  balance: Parameters<typeof money>[0];
+}, now: Date): boolean {
+  return ["ISSUED", "OPEN", "PARTIALLY_PAID", "OVERDUE"].includes(invoice.status)
+    && invoice.dueDate !== null && invoice.dueDate.getTime() < now.getTime()
+    && money(invoice.balance).gt(0);
+}
+
+export async function voidSalesInvoice(input: {
+  companyId: string;
+  userId: string;
+  invoiceId: string;
+  reason: string;
+}) {
+  if (!input.reason.trim()) throw validationError("Alasan void wajib diisi");
+  return prisma.$transaction(async (tx) => {
+    const invoice = await tx.salesInvoice.findFirst({
+      where: { id: input.invoiceId, companyId: input.companyId },
+    });
+    if (!invoice) throw notFound("Invoice tidak ditemukan");
+    // ponytail: draft-only void; issued invoices need atomic GL reversal and quantity restoration.
+    if (invoice.status !== "DRAFT" || invoice.issuedAt || money(invoice.amountPaid).gt(0)) {
+      throw conflict("Hanya invoice DRAFT tanpa posting/pembayaran dapat void");
+    }
+    const result = await tx.salesInvoice.updateMany({
+      where: { id: invoice.id, companyId: input.companyId, status: "DRAFT", issuedAt: null, amountPaid: 0 },
+      data: { status: "VOID", balance: "0", notes: [invoice.notes, `Void: ${input.reason.trim()}`].filter(Boolean).join("\n") },
+    });
+    if (result.count !== 1) throw conflict("Status invoice berubah");
+    return { id: invoice.id, status: "VOID" as const };
+  }, { isolationLevel: "Serializable" });
+}
+
 type LineInput = {
   productId: string;
   quantity: number | string;
@@ -148,6 +183,7 @@ export async function approveSalesOrder(companyId: string, userId: string, id: s
   });
 
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "SalesOrder" WHERE id = ${id} AND "companyId" = ${companyId} FOR NO KEY UPDATE`;
     const so = await tx.salesOrder.findFirst({
       where: { id, companyId },
       include: { items: true, company: { include: { settings: true } } },
@@ -159,7 +195,7 @@ export async function approveSalesOrder(companyId: string, userId: string, id: s
 
     const reserve = so.company.settings?.reserveOnSoApprove ?? true;
     if (reserve && so.warehouseId) {
-      for (const item of so.items) {
+      for (const item of [...so.items].sort((a, b) => a.productId.localeCompare(b.productId))) {
         await tx.stockReservation.create({
           data: {
             companyId,
@@ -222,28 +258,41 @@ export async function postDeliveryOrder(input: {
 }) {
   return prisma.$transaction(async (tx) => {
     const key = input.idempotencyKey ?? newIdempotencyKey("do");
+    await tx.$queryRaw`SELECT id FROM "SalesOrder" WHERE id = ${input.salesOrderId} AND "companyId" = ${input.companyId} FOR NO KEY UPDATE`;
     const existing = await tx.deliveryOrder.findUnique({
       where: {
         companyId_idempotencyKey: { companyId: input.companyId, idempotencyKey: key },
       },
+      include: { items: true },
     });
-    if (existing) return existing;
+    if (existing) {
+      if (existing.salesOrderId !== input.salesOrderId || existing.warehouseId !== input.warehouseId ||
+        existing.items.length !== input.items.length || !input.items.every((item) => existing.items.some((line) =>
+          line.productId === item.productId && qty(line.quantityDelivered).eq(qty(item.quantityDelivered).toDecimalPlaces(4))))) {
+        throw conflict("Kunci pengiriman sudah digunakan");
+      }
+      return existing;
+    }
 
     const so = await tx.salesOrder.findFirst({
       where: { id: input.salesOrderId, companyId: input.companyId },
-      include: { items: true, company: true, reservations: { where: { isActive: true } } },
+      include: { items: true, company: true, reservations: { where: { isActive: true, companyId: input.companyId }, orderBy: { id: "asc" } } },
     });
     if (!so) throw notFound("SO tidak ditemukan");
     if (!["APPROVED", "CONFIRMED", "PARTIALLY_DELIVERED"].includes(so.status)) {
       throw conflict("SO belum siap dikirim");
     }
 
+    if (!input.items.length) throw validationError("Minimal 1 item pengiriman");
+    if (new Set(input.items.map((item) => item.productId)).size !== input.items.length) {
+      throw validationError("Produk delivery duplikat");
+    }
     const number = await nextDocumentNumber(tx, input.companyId, "DO");
     const doItems = input.items.map((item) => {
       const soItem = so.items.find((i) => i.productId === item.productId);
       if (!soItem) throw validationError("Produk tidak ada di SO");
-      const delivered = qty(item.quantityDelivered);
-      if (delivered.lte(0)) throw validationError("Qty kirim harus > 0");
+      const delivered = qty(item.quantityDelivered).toDecimalPlaces(4);
+      if (!delivered.isFinite() || delivered.lte(0)) throw validationError("Qty kirim harus > 0");
       const remaining = qty(soItem.quantity).minus(qty(soItem.quantityDelivered));
       if (delivered.gt(remaining)) throw conflict("Pengiriman melebihi sisa SO");
       return {
@@ -271,68 +320,49 @@ export async function postDeliveryOrder(input: {
     });
 
     let cogsTotal = money(0);
-    for (const item of delivery.items) {
-      const balance = await tx.stockBalance.findUnique({
-        where: {
-          warehouseId_productId: {
-            warehouseId: input.warehouseId,
-            productId: item.productId,
-          },
-        },
-      });
-      const unitCost = money(balance?.averageCost ?? 0);
-      cogsTotal = cogsTotal.plus(unitCost.mul(qty(item.quantityDelivered)));
+    for (const item of [...delivery.items].sort((a, b) => a.productId.localeCompare(b.productId))) {
+      const delivered = qty(item.quantityDelivered);
+      const soItem = so.items.find((i) => i.productId === item.productId)!;
+      const completesLine = qty(soItem.quantityDelivered).plus(delivered).eq(qty(soItem.quantity));
+      let remaining = delivered;
+      for (const reservation of so.reservations) {
+        // A finished line needs no hold, even if it shipped from another warehouse.
+        if (reservation.productId !== item.productId || (!completesLine && reservation.warehouseId !== input.warehouseId)) continue;
+        const reserved = qty(reservation.quantity);
+        const released = completesLine || reserved.lt(remaining) ? reserved : remaining;
+        if (released.lte(0)) continue;
+        if (!completesLine) remaining = remaining.minus(released);
+        const left = reserved.minus(released);
+        await adjustReservation(tx, {
+          companyId: input.companyId, warehouseId: reservation.warehouseId,
+          productId: item.productId, delta: released.neg().toString(),
+        });
+        await tx.stockReservation.update({
+          where: { id: reservation.id },
+          data: left.isZero() ? { isActive: false, releasedAt: new Date(), quantity: "0" }
+            : { quantity: toPrismaDecimal(left) },
+        });
+      }
 
-      await postStockMovement(tx, {
+      const movement = await postStockMovement(tx, {
         companyId: input.companyId,
         warehouseId: input.warehouseId,
         productId: item.productId,
         type: "SALES_DELIVERY",
-        quantity: item.quantityDelivered.toString(),
-        unitCost: unitCost.toString(),
+        quantity: delivered.toString(),
         referenceType: "DeliveryOrder",
         referenceId: delivery.id,
         referenceNumber: delivery.number,
         createdById: input.userId,
-        idempotencyKey: `${key}:${item.productId}`,
+        idempotencyKey: `do:${delivery.id}:${item.id}`,
         allowNegative: so.company.allowNegativeStock,
       });
+      cogsTotal = cogsTotal.plus(money(movement.totalCost));
 
-      const soItem = so.items.find((i) => i.productId === item.productId)!;
       await tx.salesOrderItem.update({
         where: { id: soItem.id },
-        data: {
-          quantityDelivered: toPrismaDecimal(
-            qty(soItem.quantityDelivered).plus(qty(item.quantityDelivered)),
-          ),
-        },
+        data: { quantityDelivered: { increment: toPrismaDecimal(delivered) } },
       });
-
-      await adjustReservation(tx, {
-        companyId: input.companyId,
-        warehouseId: input.warehouseId,
-        productId: item.productId,
-        delta: qty(item.quantityDelivered).neg().toString(),
-      });
-    }
-
-    for (const reservation of so.reservations) {
-      const deliveredItem = delivery.items.find(
-        (i) => i.productId === reservation.productId,
-      );
-      if (!deliveredItem) continue;
-      const left = qty(reservation.quantity).minus(qty(deliveredItem.quantityDelivered));
-      if (left.lte(0)) {
-        await tx.stockReservation.update({
-          where: { id: reservation.id },
-          data: { isActive: false, releasedAt: new Date(), quantity: "0" },
-        });
-      } else {
-        await tx.stockReservation.update({
-          where: { id: reservation.id },
-          data: { quantity: toPrismaDecimal(left) },
-        });
-      }
     }
 
     const refreshed = await tx.salesOrderItem.findMany({
@@ -353,14 +383,14 @@ export async function postDeliveryOrder(input: {
       },
     });
 
-    await postFromRule(tx, {
+    if (cogsTotal.toDecimalPlaces(2).gt(0)) await postFromRule(tx, {
       companyId: input.companyId,
       sourceEvent: "delivery_order.post",
       sourceDocType: "DeliveryOrder",
       sourceDocId: delivery.id,
       description: `DO ${delivery.number}`,
       amount: cogsTotal.toString(),
-      idempotencyKey: `je:${key}`,
+      idempotencyKey: `je:do:${delivery.id}`,
       postedById: input.userId,
     });
 
@@ -388,6 +418,7 @@ export async function issueInvoiceFromDelivery(input: {
   installments?: number;
 }) {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "DeliveryOrder" WHERE id = ${input.deliveryOrderId} AND "companyId" = ${input.companyId} FOR NO KEY UPDATE`;
     const delivery = await tx.deliveryOrder.findFirst({
       where: { id: input.deliveryOrderId, companyId: input.companyId },
       include: {
@@ -397,15 +428,21 @@ export async function issueInvoiceFromDelivery(input: {
     });
     if (!delivery) throw notFound("Delivery tidak ditemukan");
     if (delivery.status !== "POSTED") throw conflict("Delivery belum diposting");
+    if (await tx.salesInvoice.findFirst({
+      where: { companyId: input.companyId, deliveryOrderId: delivery.id, status: { notIn: ["VOID", "CANCELLED"] } },
+    })) throw conflict("Delivery sudah diterbitkan invoice");
 
     const taxRate = money(input.taxRate ?? 0);
     const lines = delivery.items.map((item) => {
       const soItem = delivery.salesOrder.items.find(
         (i) => i.productId === item.productId,
       );
-      const unitPrice = money(soItem?.unitPrice ?? 0);
       const quantity = qty(item.quantityDelivered);
-      const lineSub = quantity.mul(unitPrice);
+      const discount = money(soItem?.discountAmount ?? 0);
+      const unitPrice = money(soItem?.unitPrice ?? 0).minus(
+        discount.isZero() ? 0 : discount.div(qty(soItem!.quantity)),
+      );
+      const lineSub = money(quantity.mul(unitPrice));
       const taxAmount = lineSub.mul(taxRate).div(100);
       return {
         productId: item.productId,
@@ -417,7 +454,7 @@ export async function issueInvoiceFromDelivery(input: {
       };
     });
 
-    const subtotal = sumMoney(lines.map((l) => qty(l.quantity).mul(money(l.unitPrice))));
+    const subtotal = sumMoney(lines.map((l) => money(l.total).minus(money(l.taxAmount))));
     const taxAmount = sumMoney(lines.map((l) => l.taxAmount));
     const total = subtotal.plus(taxAmount);
 
@@ -513,9 +550,7 @@ export async function issueInvoiceFromDelivery(input: {
         await tx.salesOrderItem.update({
           where: { id: soItem.id },
           data: {
-            quantityInvoiced: toPrismaDecimal(
-              qty(soItem.quantityInvoiced).plus(qty(item.quantity)),
-            ),
+            quantityInvoiced: { increment: toPrismaDecimal(qty(item.quantity)) },
           },
         });
       }
@@ -528,9 +563,7 @@ export async function issueInvoiceFromDelivery(input: {
         await tx.salesOrderItem.update({
           where: { id: soItem.id },
           data: {
-            quantityInvoiced: toPrismaDecimal(
-              qty(soItem.quantityInvoiced).plus(qty(delivered.quantityDelivered)),
-            ),
+            quantityInvoiced: { increment: toPrismaDecimal(qty(delivered.quantityDelivered)) },
           },
         });
       }
@@ -549,14 +582,20 @@ export async function postCustomerPayment(input: {
   reference?: string;
   allocations: Array<{ invoiceId: string; amount: number | string }>;
 }) {
-  const amount = money(input.amount);
-  if (amount.lte(0)) throw validationError("Jumlah pembayaran harus > 0");
-  const allocTotal = sumMoney(input.allocations.map((a) => a.amount));
+  const amount = money(input.amount).toDecimalPlaces(2);
+  if (!amount.isFinite() || amount.lte(0)) throw validationError("Jumlah pembayaran harus > 0");
+  const allocations = input.allocations.map((a) => ({ ...a, amount: money(a.amount).toDecimalPlaces(2) }));
+  if (allocations.some((a) => !a.amount.isFinite() || a.amount.lte(0))) throw validationError("Alokasi pembayaran harus > 0");
+  const allocTotal = sumMoney(allocations.map((a) => a.amount));
   if (!allocTotal.equals(amount)) {
     throw validationError("Total alokasi harus sama dengan jumlah pembayaran");
   }
 
   return prisma.$transaction(async (tx) => {
+    // Match credit notes' invoice lock. Acquire all rows before creating allocation FKs.
+    for (const invoiceId of [...new Set(allocations.map((a) => a.invoiceId))].sort()) {
+      await tx.$queryRaw`SELECT id FROM "SalesInvoice" WHERE id = ${invoiceId} AND "companyId" = ${input.companyId} FOR NO KEY UPDATE`;
+    }
     const number = await nextDocumentNumber(tx, input.companyId, "CP");
     const payment = await tx.customerPayment.create({
       data: {
@@ -570,7 +609,7 @@ export async function postCustomerPayment(input: {
         postedAt: new Date(),
         createdById: input.userId,
         allocations: {
-          create: input.allocations.map((a) => ({
+          create: allocations.map((a) => ({
             invoiceId: a.invoiceId,
             amount: toPrismaMoney(money(a.amount)),
           })),
@@ -578,17 +617,21 @@ export async function postCustomerPayment(input: {
       },
     });
 
-    for (const a of input.allocations) {
+    for (const a of allocations) {
       const invoice = await tx.salesInvoice.findFirst({
         where: { id: a.invoiceId, companyId: input.companyId },
       });
       if (!invoice) throw notFound("Invoice tidak ditemukan");
+      if (invoice.customerId !== input.customerId || !["ISSUED", "OPEN", "PARTIALLY_PAID", "OVERDUE"].includes(invoice.status)) {
+        throw conflict("Invoice tidak dapat menerima pembayaran");
+      }
       const pay = money(a.amount);
+      if (!pay.isFinite() || pay.lte(0)) throw validationError("Alokasi pembayaran harus > 0");
       if (pay.gt(money(invoice.balance))) {
         throw conflict("Alokasi melebihi saldo invoice");
       }
       const amountPaid = money(invoice.amountPaid).plus(pay);
-      const balance = money(invoice.total).minus(amountPaid);
+      const balance = money(invoice.balance).minus(pay);
       await tx.salesInvoice.update({
         where: { id: invoice.id },
         data: {

@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   Card,
+  DashboardSkeleton,
   EmptyState,
   ListPageShell,
   SectionLabel,
@@ -121,6 +122,7 @@ export function DashboardClient() {
         error={query.error}
         onRetry={() => void query.refetch()}
         loadingLabel="Memuat dashboard..."
+        loadingFallback={<DashboardSkeleton />}
       >
         {data ? (
           <>

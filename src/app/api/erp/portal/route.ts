@@ -1,5 +1,7 @@
-import { requirePermission, requireTenant } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
+import { unauthorized, validationError } from "@/lib/errors";
+import { z } from "zod";
 import { prisma } from "@/lib/db";
 import {
   createPortalToken,
@@ -11,10 +13,11 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  return withApiHandler(async () => {
-    const url = new URL(req.url);
-    const token = url.searchParams.get("token");
-    if (token) {
+  const response = await withApiHandler(async () => {
+    const authorization = req.headers.get("authorization");
+    if (authorization !== null) {
+      const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(authorization)?.[1];
+      if (!token) throw unauthorized("Token portal tidak valid");
       const row = await resolvePortalToken(token);
       if (row.portalType === "CUSTOMER") {
         return {
@@ -30,11 +33,12 @@ export async function GET(req: Request) {
       };
     }
 
-    const ctx = await requireTenant();
+    const ctx = await requirePermission("settings:manage");
     const tokens = await prisma.portalToken.findMany({
       where: { companyId: ctx.companyId },
       orderBy: { createdAt: "desc" },
       take: 50,
+      select: { id: true, portalType: true, partnerId: true, partnerEmail: true, expiresAt: true, isActive: true },
     });
     return {
       tokens: tokens.map((t) => ({
@@ -42,37 +46,40 @@ export async function GET(req: Request) {
         portalType: t.portalType,
         partnerId: t.partnerId,
         partnerEmail: t.partnerEmail,
-        token: t.token,
         expiresAt: t.expiresAt.toISOString(),
         isActive: t.isActive,
       })),
     };
   });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
 }
 
 export async function POST(req: Request) {
-  return withApiHandler(async () => {
+  const response = await withApiHandler(async () => {
     const ctx = await requirePermission("settings:manage");
-    const body = (await req.json()) as {
-      portalType?: "CUSTOMER" | "SUPPLIER";
-      partnerId?: string;
-      partnerEmail?: string;
-      daysValid?: number;
-    };
+    const body = z.object({
+      portalType: z.enum(["CUSTOMER", "SUPPLIER"]),
+      partnerId: z.string().min(1).max(128),
+      partnerEmail: z.string().max(254),
+      daysValid: z.number().int().optional(),
+    }).strict().safeParse(await req.json());
+    if (!body.success) throw validationError("Input portal tidak valid");
     const token = await createPortalToken({
       companyId: ctx.companyId,
-      portalType: body.portalType ?? "CUSTOMER",
-      partnerId: String(body.partnerId ?? ""),
-      partnerEmail: String(body.partnerEmail ?? ""),
-      daysValid: body.daysValid,
+      portalType: body.data.portalType,
+      partnerId: body.data.partnerId,
+      partnerEmail: body.data.partnerEmail,
+      daysValid: body.data.daysValid,
     });
     return {
       token: {
         id: token.id,
-        token: token.token,
-        portalUrl: `/portal?token=${token.token}`,
+        portalUrl: `/portal#token=${token.token}`,
         expiresAt: token.expiresAt.toISOString(),
       },
     };
   });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
 }

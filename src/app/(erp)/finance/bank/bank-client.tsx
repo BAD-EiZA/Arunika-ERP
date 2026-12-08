@@ -11,7 +11,6 @@ import {
   Input,
   ListPageShell,
   PageHeader,
-  PaginationBar,
   Select,
   StatCard,
   Table,
@@ -21,7 +20,6 @@ import {
   useFinanceBankMutation,
   useFinanceBankQuery,
 } from "@/hooks/use-erp-queries";
-import { useClientPage } from "@/hooks/use-client-page";
 import { formToObject } from "@/lib/api-client";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
@@ -64,8 +62,7 @@ export function BankClient() {
   const [formMode, setFormMode] = useState<FormMode>("none");
 
   const accounts = data?.accounts ?? [];
-  const accountsPage = useClientPage(accounts, 20);
-
+  
   const statementLines = useMemo(
     () =>
       accounts.flatMap((a) =>
@@ -78,8 +75,7 @@ export function BankClient() {
       ),
     [accounts],
   );
-  const linesPage = useClientPage(statementLines, 20);
-
+  
   const stats = useMemo(() => {
     const open = statementLines.filter((l) => !l.isReconciled).length;
     const matched = statementLines.filter((l) => l.isReconciled).length;
@@ -155,14 +151,15 @@ export function BankClient() {
                   className="space-y-3"
                   onSubmit={(e) => {
                     e.preventDefault();
+                    const form = e.currentTarget;
                     mutation.mutate(
                       {
                         action: "create",
-                        ...formToObject(e.currentTarget),
+                        ...formToObject(form),
                       },
                       {
                         onSuccess: () => {
-                          e.currentTarget.reset();
+                          form.reset();
                           setFormMode("none");
                         },
                       },
@@ -319,8 +316,8 @@ export function BankClient() {
               </Card>
             ) : null}
 
-            <Card title={`Rekening (${accountsPage.total})`}>
-              {accountsPage.total === 0 ? (
+            <Card title={`Rekening (${accounts.length})`}>
+              {accounts.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Landmark}
@@ -339,10 +336,10 @@ export function BankClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="bank-accounts" exportFileName="bank-accounts"
                     headers={["Kode", "Nama", "Bank", "No. rek", "Statement"]}
                   >
-                    {accountsPage.items.map((a) => (
+                    {accounts.map((a) => (
                       <tr key={a.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {a.code}
@@ -358,19 +355,12 @@ export function BankClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={accountsPage.page}
-                    totalPages={accountsPage.totalPages}
-                    total={accountsPage.total}
-                    limit={accountsPage.limit}
-                    onPageChange={accountsPage.setPage}
-                  />
                 </>
               )}
             </Card>
 
-            <Card title={`Baris statement (${linesPage.total})`}>
-              {linesPage.total === 0 ? (
+            <Card title={`Baris statement (${statementLines.length})`}>
+              {statementLines.length === 0 ? (
                 <EmptyState
                   compact
                   icon={Wallet}
@@ -390,7 +380,7 @@ export function BankClient() {
                 />
               ) : (
                 <>
-                  <Table
+                  <Table pageSize={20} searchable columnToggle storageKey="bank-lines" exportFileName="bank-lines"
                     headers={[
                       "Rekening",
                       "Tanggal",
@@ -400,7 +390,7 @@ export function BankClient() {
                       "Aksi",
                     ]}
                   >
-                    {linesPage.items.map((l) => (
+                    {statementLines.map((l) => (
                       <tr key={l.id}>
                         <td className="px-3 py-2 font-medium text-[#0F4C75]">
                           {l.accountCode}
@@ -456,13 +446,6 @@ export function BankClient() {
                       </tr>
                     ))}
                   </Table>
-                  <PaginationBar
-                    page={linesPage.page}
-                    totalPages={linesPage.totalPages}
-                    total={linesPage.total}
-                    limit={linesPage.limit}
-                    onPageChange={linesPage.setPage}
-                  />
                 </>
               )}
             </Card>

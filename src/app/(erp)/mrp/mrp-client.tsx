@@ -43,6 +43,7 @@ type MrpData = {
       demand: string;
       supply: string;
       isConverted?: boolean;
+      dueDate?: string | null;
     }>;
   }>;
 };
@@ -78,7 +79,7 @@ export function MrpClient() {
     <ListPageShell>
       <PageHeader
         title="MRP"
-        description="Net requirements · convert ke PO / MO"
+        description="Kebutuhan bersih per tanggal · convert ke PO / MO"
         actions={
           <Button
             type="button"
@@ -97,7 +98,8 @@ export function MrpClient() {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              const body = formToObject(e.currentTarget);
+              const form = e.currentTarget;
+              const body = formToObject(form);
               mutation.mutate(
                 {
                   horizonDays: Number(body.horizonDays || 30),
@@ -105,7 +107,7 @@ export function MrpClient() {
                 },
                 {
                   onSuccess: () => {
-                    e.currentTarget.reset();
+                    form.reset();
                     setShowRun(false);
                   },
                 },
@@ -114,7 +116,7 @@ export function MrpClient() {
           >
             <FormGrid>
               <Field label="Horizon (hari)">
-                <Input name="horizonDays" type="number" defaultValue="30" />
+                <Input name="horizonDays" type="number" min={1} max={36500} step={1} required defaultValue="30" />
               </Field>
               <Field label="Catatan">
                 <Input name="notes" />
@@ -223,6 +225,7 @@ export function MrpClient() {
                     "Demand",
                     "Supply",
                     "Suggest",
+                    "Tanggal kebutuhan",
                     "Aksi",
                   ]}
                 >
@@ -248,6 +251,9 @@ export function MrpClient() {
                       <td className="px-3 py-2 tabular-nums">{l.supply}</td>
                       <td className="px-3 py-2 font-semibold tabular-nums text-[#0F4C75]">
                         {l.quantity}
+                      </td>
+                      <td className="px-3 py-2">
+                        {l.dueDate?.slice(0, 10) ?? "—"}
                       </td>
                       <td className="px-3 py-2">
                         {l.isConverted ? (

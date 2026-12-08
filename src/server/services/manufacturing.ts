@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import type { Prisma } from "@/generated/prisma/client";
 import { writeAudit } from "@/lib/audit";
 import { nextDocumentNumber } from "@/lib/document-number";
 import { conflict, notFound, validationError } from "@/lib/errors";
@@ -43,6 +44,25 @@ export async function createBom(input: {
   if (input.items.some((i) => i.productId === input.finishedProductId)) {
     throw validationError("Komponen tidak boleh sama dengan finished good");
   }
+  const boms = await prisma.billOfMaterials.findMany({
+    where: { companyId: input.companyId },
+    include: { items: true },
+  });
+  const pending = input.items.map((item) => item.productId);
+  const visited = new Set<string>();
+  while (pending.length) {
+    const productId = pending.pop()!;
+    if (productId === input.finishedProductId) {
+      throw validationError("BOM circular tidak diperbolehkan");
+    }
+    if (visited.has(productId)) continue;
+    visited.add(productId);
+    for (const bom of boms) {
+      if (bom.finishedProductId === productId) {
+        pending.push(...bom.items.map((item) => item.productId));
+      }
+    }
+  }
   return prisma.billOfMaterials.create({
     data: {
       companyId: input.companyId,
@@ -77,6 +97,18 @@ export async function createRouting(input: {
   }>;
 }) {
   if (!input.steps.length) throw validationError("Routing minimal 1 step");
+  if (new Set(input.steps.map((s) => s.sequence)).size !== input.steps.length ||
+      input.steps.some((s) => !Number.isSafeInteger(s.sequence) || s.sequence <= 0 || !s.name.trim() ||
+        money(s.setupMinutes ?? 0).lt(0) || money(s.runMinutes ?? 0).lt(0))) {
+    throw validationError("Step routing tidak valid atau sequence duplikat");
+  }
+  const centers = await prisma.workCenter.findMany({
+    where: { companyId: input.companyId, id: { in: input.steps.map((s) => s.workCenterId) }, isActive: true },
+    select: { id: true },
+  });
+  if (new Set(centers.map((c) => c.id)).size !== new Set(input.steps.map((s) => s.workCenterId)).size) {
+    throw validationError("Work center tidak aktif atau bukan milik perusahaan");
+  }
   return prisma.routing.create({
     data: {
       companyId: input.companyId,
@@ -106,11 +138,18 @@ export async function createProductionOrder(input: {
   warehouseId?: string;
   plannedQty: string | number;
   notes?: string;
-}) {
+  laborRate?: string | number;
+  overheadRate?: string | number;
+}, transaction?: Prisma.TransactionClient) {
   const plannedQty = qty(input.plannedQty);
   if (plannedQty.lte(0)) throw validationError("Qty rencana harus > 0");
+  const laborRate = money(input.laborRate ?? 50000);
+  const overheadRate = money(input.overheadRate ?? 15000);
+  if (laborRate.lt(0) || overheadRate.lt(0)) {
+    throw validationError("Rate tidak boleh negatif");
+  }
 
-  return prisma.$transaction(async (tx) => {
+  const create = async (tx: Prisma.TransactionClient) => {
     const number = await nextDocumentNumber(tx, input.companyId, "MO");
     let materials: Array<{
       productId: string;
@@ -147,14 +186,14 @@ export async function createProductionOrder(input: {
     }> = [];
     if (input.routingId) {
       const routing = await tx.routing.findFirst({
-        where: {
-          id: input.routingId,
-          companyId: input.companyId,
-          isActive: true,
-        },
+        where: { id: input.routingId, companyId: input.companyId },
         include: { steps: { orderBy: { sequence: "asc" } } },
       });
       if (!routing) throw notFound("Routing tidak ditemukan");
+      if (!routing.isActive) {
+        // ponytail: Routing has no approval fields; enforce active only until schema supports approval.
+        throw conflict("Routing tidak aktif");
+      }
       steps = routing.steps.map((s) => ({
         workCenterId: s.workCenterId,
         sequence: s.sequence,
@@ -162,8 +201,8 @@ export async function createProductionOrder(input: {
         plannedMinutes: toPrismaMoney(
           money(s.setupMinutes).plus(money(s.runMinutes).mul(plannedQty)),
         ),
-        laborRate: "50000",
-        overheadRate: "15000",
+        laborRate: toPrismaMoney(laborRate),
+        overheadRate: toPrismaMoney(overheadRate),
       }));
     }
 
@@ -215,7 +254,8 @@ export async function createProductionOrder(input: {
     });
 
     return order;
-  });
+  };
+  return transaction ? create(transaction) : prisma.$transaction(create);
 }
 
 export async function releaseProductionOrder(
@@ -253,20 +293,26 @@ export async function issueProductionMaterials(input: {
       throw conflict("Order belum release");
     }
 
+    if (input.items && !input.items.length) throw validationError("Material issue kosong");
     const key = newIdempotencyKey("mo-issue");
     const issueItems =
-      input.items?.length
+      input.items
         ? input.items
-        : order.materials.map((m) => ({
+        : order.materials.filter((m) => qty(m.plannedQty).gt(qty(m.issuedQty))).map((m) => ({
             productId: m.productId,
             quantity: qty(m.plannedQty).minus(qty(m.issuedQty)).toString(),
           }));
+    if (new Set(issueItems.map((item) => item.productId)).size !== issueItems.length) {
+      throw validationError("Material issue duplikat");
+    }
 
     for (const item of issueItems) {
       const material = order.materials.find((m) => m.productId === item.productId);
       if (!material) throw validationError("Material tidak ada di order");
       const q = qty(item.quantity);
-      if (q.lte(0)) continue;
+      if (!Number.isFinite(q.toNumber()) || q.lte(0)) {
+        throw validationError("Qty issue harus > 0");
+      }
       const remaining = qty(material.plannedQty).minus(qty(material.issuedQty));
       if (q.gt(remaining)) {
         throw conflict("Issue melebihi sisa planned material");
@@ -337,6 +383,8 @@ export async function reportProductionLabor(input: {
   productionOrderId: string;
   stepId: string;
   minutes: string | number;
+  laborRate?: string | number;
+  overheadRate?: string | number;
 }) {
   const order = await prisma.productionOrder.findFirst({
     where: { id: input.productionOrderId, companyId: input.companyId },
@@ -348,9 +396,20 @@ export async function reportProductionLabor(input: {
 
   const minutes = money(input.minutes);
   if (minutes.lte(0)) throw validationError("Menit harus > 0");
+  const laborRate =
+    input.laborRate !== undefined
+      ? money(input.laborRate)
+      : money(step.laborRate);
+  const overheadRate =
+    input.overheadRate !== undefined
+      ? money(input.overheadRate)
+      : money(step.overheadRate);
+  if (laborRate.lt(0) || overheadRate.lt(0)) {
+    throw validationError("Rate tidak boleh negatif");
+  }
 
-  const labor = minutes.div(60).mul(money(step.laborRate));
-  const overhead = minutes.div(60).mul(money(step.overheadRate));
+  const labor = minutes.div(60).mul(laborRate);
+  const overhead = minutes.div(60).mul(overheadRate);
 
   await prisma.$transaction(async (tx) => {
     await tx.productionStep.update({
@@ -437,6 +496,7 @@ export async function completeProductionOrder(input: {
       : completeQty.gt(0)
         ? totalCost.div(completeQty)
         : money(0);
+    if (unitCost.lt(0)) throw validationError("Unit cost tidak boleh negatif");
 
     const key = newIdempotencyKey("mo-fg");
     await postStockMovement(tx, {

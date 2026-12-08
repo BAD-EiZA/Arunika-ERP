@@ -56,8 +56,40 @@ export async function createProjectTask(input: {
   });
 }
 
+export async function updateProjectTask(input: {
+  companyId: string;
+  taskId: string;
+  name?: string;
+  plannedHours?: string | number;
+  dueDate?: Date;
+  status?: "OPEN" | "CLOSED";
+}) {
+  if (input.status !== undefined && !["OPEN", "CLOSED"].includes(input.status)) {
+    throw validationError("Status task tidak valid");
+  }
+  if (input.name !== undefined && (typeof input.name !== "string" || !input.name.trim())) throw validationError("Nama task wajib");
+  if (input.dueDate && Number.isNaN(input.dueDate.getTime())) throw validationError("Tanggal task tidak valid");
+  if (input.plannedHours !== undefined && qty(input.plannedHours).lt(0)) throw validationError("Jam rencana harus >= 0");
+  const task = await prisma.projectTask.findFirst({
+    where: { id: input.taskId, project: { companyId: input.companyId } },
+    include: { project: true },
+  });
+  if (!task) throw notFound("Task tidak ditemukan");
+  if (task.project.status === "CLOSED") throw conflict("Project sudah ditutup");
+  return prisma.projectTask.update({
+    where: { id: task.id },
+    data: {
+      name: input.name?.trim(),
+      plannedHours: input.plannedHours === undefined ? undefined : toPrismaMoney(money(input.plannedHours)),
+      dueDate: input.dueDate,
+      status: input.status,
+    },
+  });
+}
+
 export async function submitTimesheet(input: {
   projectId: string;
+  companyId: string;
   taskId?: string;
   employeeId?: string;
   workDate: Date;
@@ -65,6 +97,18 @@ export async function submitTimesheet(input: {
   notes?: string;
 }) {
   if (qty(input.hours).lte(0)) throw validationError("Jam harus > 0");
+  const project = await prisma.project.findFirst({
+    where: { id: input.projectId, companyId: input.companyId },
+  });
+  if (!project) throw notFound("Project tidak ditemukan");
+  if (project.status === "CLOSED") throw conflict("Project sudah ditutup");
+
+  const task = input.taskId
+    ? await prisma.projectTask.findFirst({
+        where: { id: input.taskId, projectId: project.id },
+      })
+    : null;
+  if (input.taskId && !task) throw notFound("Task tidak ditemukan");
   const ts = await prisma.timesheet.create({
     data: {
       projectId: input.projectId,
@@ -76,20 +120,11 @@ export async function submitTimesheet(input: {
       status: "PENDING_APPROVAL",
     },
   });
-  if (input.taskId) {
-    const task = await prisma.projectTask.findUnique({
-      where: { id: input.taskId },
+  if (task) {
+    await prisma.projectTask.update({
+      where: { id: task.id },
+      data: { actualHours: { increment: toPrismaMoney(money(input.hours)) } },
     });
-    if (task) {
-      await prisma.projectTask.update({
-        where: { id: task.id },
-        data: {
-          actualHours: toPrismaMoney(
-            money(task.actualHours).plus(money(input.hours)),
-          ),
-        },
-      });
-    }
   }
   return ts;
 }
@@ -122,6 +157,7 @@ export async function addProjectExpense(input: {
   if (project.status === "CLOSED") throw conflict("Project sudah ditutup");
 
   const amount = money(input.amount);
+  if (amount.lte(0)) throw validationError("Nilai biaya harus > 0");
   const expense = await prisma.projectExpense.create({
     data: {
       projectId: input.projectId,
