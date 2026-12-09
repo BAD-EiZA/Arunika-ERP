@@ -1,17 +1,17 @@
-<<<<<<< HEAD
 import { createPosOrder, openPosSession, closePosSession } from "@/server/services/pos";
 import { postStockMovement } from "@/server/services/inventory";
 import { postJournal } from "@/server/services/accounting";
 import { nextDocumentNumber } from "@/lib/document-number";
 import { POST } from "@/app/api/erp/pos/route";
 
-jest.mock("@/lib/auth", () => ({ requirePermission: jest.fn(async () => ({ companyId: "c", user: { id: "u" } })) }));
+jest.mock("@/lib/auth", () => ({ requirePermission: jest.fn(async () => ({ companyId: "c", user: { id: "u" } })), assertRequestAccess: jest.fn() }));
 jest.mock("@/lib/api-view", () => ({ requireView: jest.fn() }));
 
 const tx = {
   $queryRaw: jest.fn(),
   posSession: { findFirst: jest.fn(), create: jest.fn(), update: jest.fn() },
   posOrder: { create: jest.fn(), findFirst: jest.fn() },
+  company: { findUnique: jest.fn() },
 };
 const db = { ...tx, $transaction: jest.fn() };
 jest.mock("@/lib/db", () => ({ get prisma() { return db; } }));
@@ -29,6 +29,7 @@ beforeEach(() => {
   db.$transaction.mockImplementation(async (fn: (client: unknown) => unknown) => fn(tx));
   tx.posSession.findFirst.mockReset().mockResolvedValue({ id: "s", status: "OPEN", warehouseId: "w" });
   tx.posOrder.findFirst.mockReset().mockResolvedValue(null);
+  tx.company.findUnique.mockReset().mockResolvedValue({ id: "c", allowNegativeStock: false });
   tx.posOrder.create.mockImplementation(async ({ data }) => ({ ...data, id: "o",
     items: data.items.create.map((item: object, index: number) => ({ ...item, id: `l${index}` })),
   }));
@@ -156,28 +157,10 @@ test("invalid drawer counts cannot open or close a session", async () => {
   await expect(openPosSession({ companyId: "c", openingCash: -1 })).rejects.toMatchObject({ code: "VALIDATION" });
   await expect(closePosSession("c", "s", "bad")).rejects.toMatchObject({ code: "VALIDATION" });
   expect(db.$transaction).not.toHaveBeenCalled();
-=======
-import { createPosOrder } from "../pos";
-import { postStockMovement } from "../inventory";
-const db = { posSession: { findFirst: jest.fn(async () => ({ id: "s" })) }, $transaction: jest.fn() };
-jest.mock("@/lib/db", () => ({ get prisma() { return db; } }));
-jest.mock("@/lib/document-number", () => ({ nextDocumentNumber: jest.fn(async () => "POS/1") }));
-jest.mock("../inventory", () => ({ postStockMovement: jest.fn() }));
-beforeEach(() => jest.clearAllMocks());
-it.each([false, true])("POS respects unrelated reservations unless company permits negative stock (%s)", async (allowNegativeStock) => {
-  const tx = {
-    company: { findUnique: jest.fn(async () => ({ allowNegativeStock })) },
-    posOrder: { create: jest.fn(async () => ({ id: "o", number: "POS/1", items: [{ productId: "p", quantity: "10", unitPrice: "1" }] })) },
-  };
-  db.$transaction.mockImplementation((fn: (client: typeof tx) => unknown) => fn(tx));
-  jest.mocked(postStockMovement).mockImplementation(async (_, input) => {
-    // onHand=10, reserved=10: POS owns no reservation to release.
-    if (!input.allowNegative) throw new Error("Insufficient unreserved stock");
-    return {} as Awaited<ReturnType<typeof postStockMovement>>;
-  });
-  const result = createPosOrder({ companyId: "c", userId: "u", sessionId: "s", warehouseId: "w", items: [{ productId: "p", quantity: 10, unitPrice: 1 }] });
-  if (allowNegativeStock) await expect(result).resolves.toMatchObject({ id: "o" });
-  else await expect(result).rejects.toThrow("Insufficient unreserved stock");
-  expect(postStockMovement).toHaveBeenCalledWith(tx, expect.objectContaining({ allowNegative: allowNegativeStock }));
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+});
+
+test.each([false, true])("passes company allowNegativeStock=%s to stock posting", async (allowNegativeStock) => {
+  tx.company.findUnique.mockResolvedValue({ id: "c", allowNegativeStock });
+  await createPosOrder(input);
+  expect(jest.mocked(postStockMovement).mock.calls[0][1]).toMatchObject({ allowNegative: allowNegativeStock });
 });

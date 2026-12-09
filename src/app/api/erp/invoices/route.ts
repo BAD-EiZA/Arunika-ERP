@@ -1,9 +1,5 @@
-<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
-import { requirePermission } from "@/lib/auth";
-=======
 import { assertRequestAccess, requireIdempotencyKey, requirePermission } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { issueInvoiceFromDelivery } from "@/server/services/sales";
@@ -12,11 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-<<<<<<< HEAD
     const ctx = await requireView("invoices");
-=======
-    const ctx = await requirePermission("invoice:view");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [invoices, deliveries] = await Promise.all([
       prisma.salesInvoice.findMany({
         where: { companyId: ctx.companyId },

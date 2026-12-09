@@ -1,18 +1,12 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/db";
 import { conflict, notFound, validationError } from "@/lib/errors";
-<<<<<<< HEAD
-import { money, toPrismaMoney } from "@/lib/money";
+import { money, sumMoney, toPrismaMoney } from "@/lib/money";
 import {
   lockLedger,
   postFiscalYearClosingJournal,
   postJournal,
 } from "@/server/services/accounting";
-=======
-import { money, sumMoney, toPrismaMoney } from "@/lib/money";
-import { postJournal } from "@/server/services/accounting";
-import { newIdempotencyKey } from "@/lib/idempotency";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
 export async function createBankAccount(input: {
   companyId: string;
@@ -353,55 +347,6 @@ export async function runStraightLineDepreciation(
   companyId: string,
   assetId: string,
   userId?: string,
-<<<<<<< HEAD
-  periodInput: Date = new Date(),
-) {
-  if (!(periodInput instanceof Date) || !Number.isFinite(periodInput.getTime())) {
-    throw validationError("Tanggal penyusutan tidak valid");
-  }
-  // ponytail: calendar guard uses journal keys; add multi-book ledger when AssetBook exists.
-  const period = periodInput.toISOString().slice(0, 7);
-  const idempotencyKey = `dep:${assetId}:${period}`;
-
-  const asset = await prisma.fixedAsset.findFirst({
-    where: { id: assetId, companyId, isActive: true },
-  });
-  if (!asset) throw notFound("Aset tidak ditemukan");
-  return prisma.$transaction(async (tx) => {
-    if (asset.disposedAt) throw conflict("Aset sudah di-dispose");
-
-    const dupe = await tx.journal.findFirst({
-      where: {
-        companyId,
-        sourceModule: "fixed_asset",
-        sourceDocType: "FixedAssetDep",
-        idempotencyKey,
-      },
-      select: { id: true },
-    });
-    if (dupe) throw conflict(`Aset sudah disusutkan untuk periode ${period}`);
-
-    const depreciable = money(asset.acquisitionCost).minus(money(asset.residualValue));
-    const monthly = depreciable.div(asset.usefulLifeMonths);
-    const nextAccum = money(asset.accumulatedDep).plus(monthly);
-    const nextBook = money(asset.acquisitionCost).minus(nextAccum);
-    if (nextBook.lt(money(asset.residualValue))) {
-      return asset;
-    }
-
-    const depAmount = monthly.toFixed(2);
-    const updated = await tx.fixedAsset.update({
-      where: { id: asset.id },
-      data: {
-        accumulatedDep: toPrismaMoney(nextAccum),
-        bookValue: toPrismaMoney(nextBook),
-      },
-    });
-
-    const [y, m] = period.split("-").map(Number);
-    const postingDate = new Date(Date.UTC(y, m - 1, 1));
-
-=======
   postingDate: Date = new Date(),
 ) {
   if (!Number.isFinite(postingDate.getTime())) throw validationError("Tanggal tidak valid");
@@ -433,35 +378,22 @@ export async function runStraightLineDepreciation(
     const monthly = cost.minus(residual).div(asset.usefulLifeMonths).toDecimalPlaces(2);
     const amount = monthly.gt(remaining) ? remaining : monthly;
     if (amount.lte(0)) throw validationError("Nilai penyusutan harus positif");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     await postJournal(tx, {
       companyId, journalType: "DEPRECIATION", postingDate,
       sourceModule: "fixed_asset", sourceDocType: "FixedAssetDep",
       sourceDocId: `${asset.id}:${period.id}`,
       description: `Penyusutan ${asset.code} ${asset.name}`,
-<<<<<<< HEAD
-      idempotencyKey,
-      postedById: userId,
-      postingDate,
-=======
       idempotencyKey, postedById: userId,
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       lines: [
         { accountCode: "6200", debit: amount, description: "Beban penyusutan" },
         { accountCode: "1210", credit: amount, description: "Akumulasi penyusutan" },
       ],
     });
-<<<<<<< HEAD
-
-    return updated;
-  });
-=======
     return tx.fixedAsset.update({
       where: { id: asset.id },
       data: { accumulatedDep: toPrismaMoney(accum.plus(amount)), bookValue: toPrismaMoney(cost.minus(accum).minus(amount)) },
     });
   }, { isolationLevel: "Serializable" });
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 }
 
 export async function disposeFixedAsset(input: {
@@ -517,11 +449,7 @@ export async function disposeFixedAsset(input: {
       description: `Dispose ${asset.code}`,
       idempotencyKey: `dispose:${asset.id}`,
       postedById: input.userId,
-<<<<<<< HEAD
       lines,
-=======
-      lines: lines.filter((l) => money(l.debit ?? l.credit ?? 0).gt(0)),
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     });
 
     return tx.fixedAsset.update({
@@ -642,7 +570,6 @@ export async function closeFiscalYear(input: {
   retainedEarningsCode?: string;
 }) {
   return prisma.$transaction(async (tx) => {
-<<<<<<< HEAD
     await lockLedger(tx, input.companyId);
     const year = await tx.fiscalYear.findFirst({
       where: { id: input.fiscalYearId, companyId: input.companyId },
@@ -665,31 +592,6 @@ export async function closeFiscalYear(input: {
           postingDate: { gte: year.startDate, lte: year.endDate },
         },
         account: { companyId: input.companyId, type: { in: [...plTypes] } },
-=======
-  const year = await tx.fiscalYear.findFirst({
-    where: { id: input.fiscalYearId, companyId: input.companyId },
-    include: { periods: true },
-  });
-  if (!year) throw notFound("Tahun fiskal tidak ditemukan");
-  if (year.isClosed) throw conflict("Tahun fiskal sudah ditutup");
-
-  const reCode = input.retainedEarningsCode || "3200";
-  const plTypes = [
-    "REVENUE",
-    "OTHER_INCOME",
-    "EXPENSE",
-    "COGS",
-    "OTHER_EXPENSE",
-  ] as const;
-
-  // Per-account P&L balances for full close
-  const lines = await tx.journalLine.findMany({
-    where: {
-      journal: {
-        companyId: input.companyId,
-        status: "POSTED",
-        postingDate: { gte: year.startDate, lte: year.endDate },
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       },
       select: { debit: true, credit: true, account: { select: { code: true } } },
     });
@@ -700,7 +602,6 @@ export async function closeFiscalYear(input: {
       byAccount.set(code, (byAccount.get(code) ?? money(0)).plus(money(line.credit)).minus(money(line.debit)));
     }
 
-<<<<<<< HEAD
     const closeLines: Array<{ accountCode: string; debit?: string; credit?: string; description: string }> = [];
     let net = money(0);
     for (const [accountCode, balance] of byAccount) {
@@ -709,33 +610,6 @@ export async function closeFiscalYear(input: {
         accountCode,
         ...(balance.gt(0) ? { debit: balance.toFixed(2) } : { credit: balance.abs().toFixed(2) }),
         description: `Tutup ${accountCode}`,
-=======
-  const closeLines: Array<{
-    accountCode: string;
-    debit?: string;
-    credit?: string;
-    description: string;
-  }> = [];
-  let net = money(0);
-
-  for (const row of byAccount.values()) {
-    if (row.balance.isZero()) continue;
-    const isIncome = ["REVENUE", "OTHER_INCOME"].includes(row.type);
-    if (isIncome) {
-      // close income: debit income, reduce credit balance
-      closeLines.push({
-        accountCode: row.code,
-        ...(row.balance.gt(0) ? { debit: row.balance.toFixed(2) } : { credit: row.balance.abs().toFixed(2) }),
-        description: `Tutup ${row.code}`,
-      });
-      net = net.plus(row.balance);
-    } else {
-      // close expense: credit expense
-      closeLines.push({
-        accountCode: row.code,
-        ...(row.balance.gt(0) ? { credit: row.balance.toFixed(2) } : { debit: row.balance.abs().toFixed(2) }),
-        description: `Tutup ${row.code}`,
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       });
       net = net.plus(balance);
     }
@@ -744,7 +618,6 @@ export async function closeFiscalYear(input: {
     } else if (net.lt(0)) {
       closeLines.push({ accountCode: reCode, debit: net.abs().toFixed(2), description: "Rugi ditahan" });
     }
-<<<<<<< HEAD
     // Close all remaining open periods inside this transaction. Only the dedicated
     // year-end writer may post to the closing period; LOCKED periods stay immutable.
     await tx.fiscalPeriod.updateMany({
@@ -757,10 +630,6 @@ export async function closeFiscalYear(input: {
         select: { id: true },
       }))) throw validationError("Akun laba ditahan harus akun ekuitas");
       await postFiscalYearClosingJournal(tx, {
-=======
-
-    await postJournal(tx, {
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         companyId: input.companyId,
         fiscalYearId: year.id,
         postingDate: year.endDate,
@@ -768,7 +637,6 @@ export async function closeFiscalYear(input: {
         postedById: input.userId,
         lines: closeLines,
       });
-<<<<<<< HEAD
     }
 
     const { count } = await tx.fiscalYear.updateMany({
@@ -777,19 +645,7 @@ export async function closeFiscalYear(input: {
     });
     if (!count) throw conflict("Tahun fiskal sudah ditutup");
     return { ...year, isClosed: true };
-=======
-  }
-
-  await tx.fiscalPeriod.updateMany({
-    where: { fiscalYearId: year.id, status: "OPEN" },
-    data: { status: "CLOSED" },
   });
-  return tx.fiscalYear.update({
-    where: { id: year.id },
-    data: { isClosed: true },
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
-  });
-  }, { isolationLevel: "Serializable" });
 }
 
 export async function syncBankFeed(input: {

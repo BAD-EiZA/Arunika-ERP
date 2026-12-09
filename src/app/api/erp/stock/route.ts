@@ -1,9 +1,5 @@
-<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
-import { requirePermission } from "@/lib/auth";
-=======
 import { assertRequestAccess, assertResourceAccess, requireIdempotencyKey, requirePermission } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { postStockMovement } from "@/server/services/inventory";
@@ -12,11 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-<<<<<<< HEAD
     const ctx = await requireView("stock");
-=======
-    const ctx = await requirePermission("stock:view");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [balances, products, warehouses, movements] = await Promise.all([
       prisma.stockBalance.findMany({
         where: { companyId: ctx.companyId, ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}) },

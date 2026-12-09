@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-import { requirePermission } from "@/lib/auth";
-=======
 import { assertRequestAccess, requirePermission } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { unauthorized, validationError } from "@/lib/errors";
 import { z } from "zod";
@@ -62,7 +58,6 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const response = await withApiHandler(async () => {
     const ctx = await requirePermission("settings:manage");
-<<<<<<< HEAD
     const body = z.object({
       portalType: z.enum(["CUSTOMER", "SUPPLIER"]),
       partnerId: z.string().min(1).max(128),
@@ -70,15 +65,7 @@ export async function POST(req: Request) {
       daysValid: z.number().int().optional(),
     }).strict().safeParse(await req.json());
     if (!body.success) throw validationError("Input portal tidak valid");
-=======
-    const body = (await req.json()) as {
-      portalType?: "CUSTOMER" | "SUPPLIER";
-      partnerId?: string;
-      partnerEmail?: string;
-      daysValid?: number;
-    };
-    await assertRequestAccess(ctx, body);
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+    await assertRequestAccess(ctx, body.data);
     const token = await createPortalToken({
       companyId: ctx.companyId,
       portalType: body.data.portalType,

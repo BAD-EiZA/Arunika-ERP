@@ -1,9 +1,5 @@
-<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
-import { requirePermission } from "@/lib/auth";
-=======
 import { assertRequestAccess, requireIdempotencyKey, assertResourceAccess, requirePermission } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { postGoodsReceipt } from "@/server/services/procurement";
@@ -12,11 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-<<<<<<< HEAD
     const ctx = await requireView("goods-receipts");
-=======
-    const ctx = await requirePermission("goods_receipt:view");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [receipts, openPos, warehouses] = await Promise.all([
       prisma.goodsReceipt.findMany({
         where: { ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}),  companyId: ctx.companyId },

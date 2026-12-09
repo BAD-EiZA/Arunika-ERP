@@ -44,13 +44,10 @@ type MrpData = {
       supply: string;
       isConverted?: boolean;
       dueDate?: string | null;
-<<<<<<< HEAD
-=======
       releaseDate?: string | null;
       decision: string;
       sourceRef?: string | null;
       exceptionMessage?: string | null;
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     }>;
   }>;
 };
@@ -114,8 +111,6 @@ export function MrpClient() {
               e.preventDefault();
               const form = e.currentTarget;
               const body = formToObject(form);
-<<<<<<< HEAD
-=======
               let planning: unknown;
               try {
                 planning = JSON.parse(body.planning);
@@ -127,7 +122,6 @@ export function MrpClient() {
                 return;
               }
               setPlanningError(null);
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
               mutation.mutate(
                 {
                   horizonDays: Number(body.horizonDays),
@@ -145,11 +139,7 @@ export function MrpClient() {
           >
             <FormGrid>
               <Field label="Horizon (hari)">
-<<<<<<< HEAD
                 <Input name="horizonDays" type="number" min={1} max={36500} step={1} required defaultValue="30" />
-=======
-                <Input name="horizonDays" type="number" min="1" required defaultValue="30" />
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
               </Field>
               <Field label="Catatan">
                 <Input name="notes" />
@@ -272,12 +262,8 @@ export function MrpClient() {
                     "Demand",
                     "Supply",
                     "Suggest",
-<<<<<<< HEAD
-                    "Tanggal kebutuhan",
-=======
                     "Tanggal kebutuhan / release (UTC)",
                     "Keputusan / sumber / exception",
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
                     "Aksi",
                   ]}
                 >

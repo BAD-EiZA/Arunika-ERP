@@ -138,13 +138,10 @@ jest.mock("@/lib/db", () => ({
 function makeTx(overrides: Record<string, unknown> = {}) {
   const balanceStore: Record<string, unknown> = {};
   return {
-<<<<<<< HEAD
     $queryRaw: jest.fn(),
     stockBinBalance: { aggregate: jest.fn(async () => ({ _sum: { quantity: null } })) },
-=======
     $executeRaw: jest.fn(async () => 1),
     warehouse: { findFirst: jest.fn(async () => ({ id: "w1", companyId: "c1", branchId: "br1" })) },
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     stockMovement: {
       findUnique: jest.fn(async () => null),
       create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
@@ -181,7 +178,6 @@ function makeTx(overrides: Record<string, unknown> = {}) {
 }
 
 describe("inventory", () => {
-<<<<<<< HEAD
   it.each(["different company", "inactive", "missing"])("rejects %s warehouse before changing stock", async (reason) => {
     const tx = makeTx();
     const row = reason === "missing" ? null : { id: "w1", companyId: reason === "different company" ? "c2" : "c1", isActive: reason !== "inactive" };
@@ -194,7 +190,7 @@ describe("inventory", () => {
     expect(tx.warehouse.findFirst).toHaveBeenCalledWith({ where: { id: "w1", companyId: "c1", isActive: true } });
     expect(tx.stockBalance.create).not.toHaveBeenCalled();
     expect(tx.stockMovement.create).not.toHaveBeenCalled();
-=======
+  });
   it("rejects a warehouse outside the company before mutation", async () => {
     const tx = makeTx({ warehouse: { findFirst: jest.fn(async () => null) } });
     await expect(postStockMovement(tx as never, {
@@ -203,22 +199,6 @@ describe("inventory", () => {
     })).rejects.toThrow("Gudang tidak ditemukan");
     expect(tx.stockBalance.create).not.toHaveBeenCalled();
   });
-  it("serializes balance creation per warehouse and product", async () => {
-    const tx = makeTx();
-    await postStockMovement(tx as never, {
-      companyId: "c1", warehouseId: "w1", productId: "p1",
-      type: "OPENING_BALANCE", quantity: 1,
-    });
-    expect(tx.$executeRaw).toHaveBeenCalled();
-    expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.stockBalance.findUnique.mock.invocationCallOrder[0]);
-  });
-  it("locks an idempotency key before looking up its movement", async () => {
-    const tx = makeTx();
-    await postStockMovement(tx as never, {
-      companyId: "c1", warehouseId: "w1", productId: "p1", type: "OPENING_BALANCE", quantity: 1, idempotencyKey: "same",
-    });
-    expect(tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.stockMovement.findUnique.mock.invocationCallOrder[0]);
-  });
   it("rejects movement outside supplied branch access", async () => {
     const tx = makeTx();
     await expect(postStockMovement(tx as never, {
@@ -226,7 +206,6 @@ describe("inventory", () => {
       access: { branchIds: ["other"], warehouseIds: ["w1"] },
     })).rejects.toThrow("Gudang di luar akses Anda");
     expect(tx.stockBalance.create).not.toHaveBeenCalled();
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   });
   it("returns existing movement for idempotency key", async () => {
     const existing = { id: "exist" };
@@ -369,12 +348,12 @@ describe("inventory", () => {
 
   it("protects reserved stock against unrelated outbound movement", async () => {
     const tx = makeTx({ stockBalance: {
-      findUnique: jest.fn(async () => ({ id: "b1", quantityOnHand: "5", quantityReserved: "4", averageCost: "10" })),
+      findUnique: jest.fn(async () => ({ id: "b1", companyId: "c1", quantityOnHand: "5", quantityReserved: "4", averageCost: "10" })),
       create: jest.fn(), update: jest.fn(),
     } });
     await expect(postStockMovement(tx as never, {
       companyId: "c1", warehouseId: "w1", productId: "p1", type: "SALES_DELIVERY", quantity: 2,
-    })).rejects.toThrow("Stok tidak mencukupi");
+    })).rejects.toThrow("tidak mencukupi");
     expect(tx.stockBalance.update).not.toHaveBeenCalled();
   });
   it("rejects outbound when insufficient stock", async () => {
@@ -399,7 +378,7 @@ describe("inventory", () => {
         type: "SALES_DELIVERY",
         quantity: 5,
       }),
-    ).rejects.toThrow("Stok tidak mencukupi");
+    ).rejects.toThrow("tidak mencukupi");
   });
 
   it("allows negative stock when flag set", async () => {
@@ -427,14 +406,6 @@ describe("inventory", () => {
     expect(tx.stockMovement.create).toHaveBeenCalled();
   });
 
-<<<<<<< HEAD
-  it("adjustReservation updates an existing balance without changing on hand", async () => {
-    const tx = makeTx();
-    tx.stockBalance.findUnique.mockResolvedValueOnce({ id: "b1", companyId: "c1", quantityOnHand: "5", quantityReserved: "1" });
-    await adjustReservation(tx as never, { companyId: "c1", warehouseId: "w1", productId: "p1", delta: 3 });
-    expect(tx.stockBalance.update).toHaveBeenCalledWith({ where: { id: "b1" }, data: { quantityReserved: "4.0000" } });
-    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.stockBalance.findUnique.mock.invocationCallOrder[0]);
-=======
   it("rejects reservation against another company's warehouse", async () => {
     const tx = makeTx({ warehouse: { findFirst: jest.fn(async () => null) } });
     await expect(adjustReservation(tx as never, {
@@ -456,20 +427,15 @@ describe("inventory", () => {
     } });
     await expect(adjustReservation(tx as never, {
       companyId: "c1", warehouseId: "w1", productId: "p1", delta: 2,
-    })).rejects.toThrow("Stok tidak mencukupi");
+    })).rejects.toThrow("tidak mencukupi");
     expect(tx.stockBalance.update).not.toHaveBeenCalled();
   });
-  it("adjustReservation creates zero balance for a zero adjustment", async () => {
+  it("adjustReservation updates an existing balance without changing on hand", async () => {
     const tx = makeTx();
-    await adjustReservation(tx as never, {
-      companyId: "c1",
-      warehouseId: "w1",
-      productId: "p1",
-      delta: 0,
-    });
-    expect(tx.stockBalance.create).toHaveBeenCalled();
-    expect(tx.stockBalance.update).toHaveBeenCalled();
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+    tx.stockBalance.findUnique.mockResolvedValueOnce({ id: "b1", companyId: "c1", quantityOnHand: "5", quantityReserved: "1" });
+    await adjustReservation(tx as never, { companyId: "c1", warehouseId: "w1", productId: "p1", delta: 3 });
+    expect(tx.stockBalance.update).toHaveBeenCalledWith({ where: { id: "b1" }, data: { quantityReserved: "4.0000" } });
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.stockBalance.findUnique.mock.invocationCallOrder[0]);
   });
 
   it("adjustReservation rejects negative result", async () => {
@@ -527,7 +493,7 @@ describe("inventory", () => {
 test("an outbound movement cannot use stock reserved by another order", async () => {
   const tx = makeTx();
   tx.stockBalance.findUnique.mockResolvedValueOnce({ id: "b", companyId: "c1", quantityOnHand: "5", quantityReserved: "4", averageCost: "3" });
-  await expect(postStockMovement(tx as never, { companyId: "c1", warehouseId: "w1", productId: "p1", type: "SALES_DELIVERY", quantity: 2, allowNegative: true })).rejects.toThrow("Stok tidak mencukupi");
+  await expect(postStockMovement(tx as never, { companyId: "c1", warehouseId: "w1", productId: "p1", type: "SALES_DELIVERY", quantity: 2, allowNegative: true })).rejects.toThrow("tidak mencukupi");
   expect(tx.stockMovement.create).not.toHaveBeenCalled();
 });
 

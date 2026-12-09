@@ -57,59 +57,9 @@ export function isSmtpConfigured() {
   return Boolean(process.env.SMTP_HOST);
 }
 
-<<<<<<< HEAD
-/**
- * ponytail: SMTP stub blocked on nodemailer (lead owns deps). Swap sendViaSmtp
- * for real transport when installed. No SMTP_HOST → DELIVERY_FAILED, never SENT.
- * Failed rows retry on each flush; no attempt/backoff/atomic claim (schema frozen).
- * Add attempts + lease when schema unlocks; concurrent flushes can duplicate emails.
- */
-export async function flushEmailOutbox(companyId: string, limit = 20) {
-  const pending = await prisma.emailOutbox.findMany({
-    where: { companyId, status: { in: ["PENDING", "DELIVERY_FAILED"] } },
-    orderBy: { createdAt: "asc" },
-    take: limit,
-  });
-
-  let sent = 0;
-  let failed = 0;
-  for (const mail of pending) {
-    if (!isSmtpConfigured()) {
-      await prisma.emailOutbox.update({
-        where: { id: mail.id },
-        data: { status: "DELIVERY_FAILED", sentAt: null, error: "SMTP_HOST is not configured" },
-      });
-      failed++;
-      continue;
-    }
-    try {
-      await sendViaSmtp(mail);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "unknown SMTP error";
-      await prisma.emailOutbox.update({
-        where: { id: mail.id },
-        data: { status: "DELIVERY_FAILED", sentAt: null, error: message },
-      });
-      failed++;
-      continue;
-    }
-    await prisma.emailOutbox.update({
-      where: { id: mail.id },
-      data: { status: "SENT", sentAt: new Date(), error: null },
-    });
-    sent++;
-  }
-  return { processed: pending.length, sent, failed };
-}
-
-/** Single seam: swap body for nodemailer.sendMail once lead installs it. */
-export async function sendViaSmtp(_mail: { toEmail: string; subject: string; body: string }) {
-  throw new Error("SMTP transport not implemented (nodemailer approval pending)");
-=======
 /** No documented provider configuration exists; retain queued mail until a real transport is configured. */
-export async function flushEmailOutbox(limit = 20) {
-  void limit; // Preserve existing callers while delivery is blocked.
+export async function flushEmailOutbox(companyId?: string, limit = 20) {
+  void companyId; void limit; // Preserve existing callers while delivery is blocked.
   // ponytail: Add provider delivery only with a documented contract and verified acceptance response.
   return { processed: 0, blocked: true, reason: "EMAIL_TRANSPORT_NOT_CONFIGURED" };
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 }

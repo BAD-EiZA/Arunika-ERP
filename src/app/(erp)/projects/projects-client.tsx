@@ -544,11 +544,7 @@ export function ProjectsClient() {
                       "Kode",
                       "Nama",
                       "Budget",
-<<<<<<< HEAD
-                      "Actual vs budget",
-=======
-                      "Biaya aktual",
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+                      "Biaya aktual vs budget",
                       "Status",
                       "Tasks",
                       "Aksi",
@@ -563,24 +559,25 @@ export function ProjectsClient() {
                         <td className="px-3 py-2 tabular-nums">
                           {formatIdr(p.budgetAmount)}
                         </td>
-<<<<<<< HEAD
                         <td className="min-w-[160px] px-3 py-2">
-                          <div className="font-semibold tabular-nums text-foreground">
-                            {formatIdr(p.actualCost)}
-                          </div>
-                          {Number(p.budgetAmount) > 0 ? (
-                            <ProgressMeter
-                              inverse
-                              className="mt-1"
-                              aria-label={`Pemakaian budget ${p.code}`}
-                              value={Number(p.actualCost) || 0}
-                              max={Number(p.budgetAmount)}
-                            />
-                          ) : null}
-=======
-                        <td className="px-3 py-2 font-semibold tabular-nums text-[#0F4C75]">
-                          Belum diverifikasi
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+                          {p.actualCost == null ? (
+                            <span className="text-xs text-muted">Belum diverifikasi</span>
+                          ) : (
+                            <>
+                              <div className="font-semibold tabular-nums text-foreground">
+                                {formatIdr(p.actualCost)}
+                              </div>
+                              {Number(p.budgetAmount) > 0 ? (
+                                <ProgressMeter
+                                  inverse
+                                  className="mt-1"
+                                  aria-label={`Pemakaian budget ${p.code}`}
+                                  value={Number(p.actualCost) || 0}
+                                  max={Number(p.budgetAmount)}
+                                />
+                              ) : null}
+                            </>
+                          )}
                         </td>
                         <td className="px-3 py-2">
                           <Badge tone={projTone(p.status)}>{p.status}</Badge>

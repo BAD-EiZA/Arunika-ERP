@@ -4,7 +4,7 @@ const db = { $transaction: jest.fn() };
 jest.mock("@/lib/db", () => ({ get prisma() { return db; } }));
 jest.mock("@/lib/audit", () => ({ writeAudit: jest.fn() }));
 jest.mock("@/lib/document-number", () => ({ nextDocumentNumber: jest.fn(async () => "DOC/1") }));
-jest.mock("../accounting", () => ({ postFromRule: jest.fn() }));
+jest.mock("../accounting", () => ({ postFromRule: jest.fn(async () => ({ id: "je" })) }));
 jest.mock("../notifications", () => ({ notifyUser: jest.fn() }));
 jest.mock("../inventory", () => ({ postStockMovement: jest.fn(), adjustReservation: jest.fn() }));
 beforeEach(() => jest.clearAllMocks());
@@ -14,6 +14,8 @@ describe.each(["DO", "GR"])("%s payload-bound replay", kind => {
   const create = jest.fn(async ({ data }: { data: Record<string, unknown> }) => { stored = { id: "doc", ...data, items: [] }; return stored; });
   const delegate = { findUnique: jest.fn(async () => stored), create };
   const tx = {
+   $queryRaw: jest.fn(),
+   warehouse: { findFirst: async () => ({ id: "w" }) }, supplier: { findFirst: async () => ({ id: "su" }) }, product: { count: async () => 1 }, auditLog: { create: jest.fn() },
    deliveryOrder: delegate, goodsReceipt: delegate,
    salesOrder: { findFirst: async () => ({ id: "so", customerId: "cu", status: "APPROVED", items: [{ productId: "p", quantity: "2", quantityDelivered: "0" }], reservations: [] }), update: jest.fn() },
    purchaseOrder: { findFirst: async () => ({ id: "po", supplierId: "su", status: "APPROVED", items: [{ productId: "p", quantity: "2", quantityReceived: "0", unitPrice: "10" }] }), update: jest.fn() },
@@ -32,7 +34,7 @@ describe.each(["DO", "GR"])("%s payload-bound replay", kind => {
  });
  it("rejects legacy records without a verifiable hash", async () => {
   const delegate = { findUnique: async () => ({ id: "legacy" }) };
-  db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn({ deliveryOrder: delegate, goodsReceipt: delegate }));
+  db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn({ $queryRaw: jest.fn(), deliveryOrder: delegate, goodsReceipt: delegate }));
   const input = { companyId: "c", userId: "u", salesOrderId: "so", purchaseOrderId: "po", warehouseId: "w", idempotencyKey: "key", items: [] };
   await expect(kind === "DO" ? postDeliveryOrder(input) : postGoodsReceipt(input)).rejects.toMatchObject({ status: 409 });
  });

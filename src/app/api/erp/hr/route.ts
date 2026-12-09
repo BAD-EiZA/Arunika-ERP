@@ -1,25 +1,21 @@
-<<<<<<< HEAD
 import { z } from "zod";
 import { validationError } from "@/lib/errors";
 import { hasPermission } from "@/lib/permissions";
-import { requirePermission } from "@/lib/auth";
-=======
 import { assertRequestAccess, requirePermission } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
-import { hasPermission } from "@/lib/permissions";
 import {
   approveLeaveRequest,
   createEmployee,
   createLeaveRequest,
-<<<<<<< HEAD
   deactivateEmployee,
   recordAttendance,
   updateEmployee,
-=======
-  recordAttendance, createHrPayrollSource, approveHrPayrollSource, getLeaveBalance, accrueLeave, endEmployment,
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+  createHrPayrollSource,
+  approveHrPayrollSource,
+  getLeaveBalance,
+  accrueLeave,
+  endEmployment,
 } from "@/server/services/hr";
 
 const updateEmployeeSchema = z.object({
@@ -70,13 +66,7 @@ export async function GET() {
         name: e.name,
         email: e.email,
         position: e.position,
-<<<<<<< HEAD
         baseSalary: canReadSalary ? e.baseSalary.toString() : null,
-=======
-        ...(hasPermission(ctx.permissions, "employee_sensitive:view")
-          ? { baseSalary: e.baseSalary.toString() }
-          : {}),
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         isActive: e.isActive,
       })),
       attendance: attendance.map((a) => ({
@@ -101,12 +91,22 @@ export async function GET() {
 export async function POST(req: Request) {
   return withApiHandler(async () => {
     const body = (await req.json()) as {
-<<<<<<< HEAD
-      action?: "employee" | "update_employee" | "deactivate_employee" | "attendance" | "leave" | "approve_leave";
-=======
-      action?: "employee" | "attendance" | "leave" | "approve_leave" | "source" | "approve_source" | "leave_balance" | "accrue_leave" | "end_employment";
-      kind?: string; payload?: unknown; asOf?: string; joinDate?: string;
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+      action?:
+        | "employee"
+        | "update_employee"
+        | "deactivate_employee"
+        | "attendance"
+        | "leave"
+        | "approve_leave"
+        | "source"
+        | "approve_source"
+        | "leave_balance"
+        | "accrue_leave"
+        | "end_employment";
+      kind?: string;
+      payload?: unknown;
+      asOf?: string;
+      joinDate?: string;
       id?: string;
       code?: string;
       name?: string;
@@ -141,17 +141,14 @@ export async function POST(req: Request) {
     }
     if (body.action === "attendance") {
       const ctx = await requirePermission("attendance:manage");
-<<<<<<< HEAD
+      await assertRequestAccess(ctx, body);
       const attendanceSchema = z.object({
         checkIn: z.string().optional(),
         checkOut: z.string().optional(),
         notes: z.string().max(1000).optional(),
       }).strict();
-      const parsed = attendanceSchema.safeParse(Object.fromEntries(Object.entries(body).filter(([key]) => !["action", "employeeId", "workDate", "status"].includes(key))));
+      const parsed = attendanceSchema.safeParse(Object.fromEntries(Object.entries(body).filter(([key]) => !(["action", "employeeId", "workDate", "status"] as string[]).includes(key))));
       if (!parsed.success) throw validationError("Data absensi tidak valid");
-=======
-    await assertRequestAccess(ctx, body);
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       const rec = await recordAttendance({
         companyId: ctx.companyId,
         employeeId: String(body.employeeId ?? ""),
@@ -188,6 +185,7 @@ export async function POST(req: Request) {
 
     if (body.action === "update_employee") {
       const ctx = await requirePermission("employee:manage");
+      await assertRequestAccess(ctx, body);
       const parsed = updateEmployeeSchema.safeParse(Object.fromEntries(Object.entries(body).filter(([key]) => key !== "action" && key !== "id")));
       if (!parsed.success) throw validationError("Data karyawan tidak valid");
       const emp = await updateEmployee({
@@ -206,6 +204,7 @@ export async function POST(req: Request) {
 
     if (body.action === "deactivate_employee") {
       const ctx = await requirePermission("employee:manage");
+      await assertRequestAccess(ctx, body);
       const parsed = deactivateSchema.safeParse(Object.fromEntries(Object.entries(body).filter(([key]) => key !== "action" && key !== "id")));
       if (!parsed.success) throw validationError("Data deaktivasi tidak valid");
       const emp = await deactivateEmployee({

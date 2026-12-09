@@ -2,7 +2,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 const root = join(process.cwd(), "src/app/api/erp");
 function routes(dir: string): string[] { return readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? routes(join(dir, e.name)) : e.name === "route.ts" ? [join(dir, e.name)] : []); }
-test.each(routes(root).filter(f => !f.includes("notifications") && !f.includes("pdf/")))("%s GET has resource permission", file => {
+// The dashboard is open to every member; each widget is gated individually (see below).
+test.each(routes(root).filter(f => !f.includes("notifications") && !f.includes("pdf/") && !f.includes("dashboard")))("%s GET has resource permission", file => {
  const source = readFileSync(file, "utf8").split("export async function POST")[0];
  expect(source).not.toMatch(/const ctx = await requireTenant\(\)/);
 });
@@ -43,4 +44,9 @@ test("PDF requires resource permission before query", () => {
 test.each(["purchase-orders", "sales-orders"])("%s target ID scope checked", route => {
  const source = readFileSync(join(root, route, "route.ts"), "utf8");
  expect(source).toMatch(/assertResourceAccess\(ctx, "(?:purchaseOrder|salesOrder)", body.id\)/);
+});
+test("dashboard gates every dataset by its own permission", () => {
+ const source = readFileSync(join(root, "dashboard/route.ts"), "utf8");
+ expect(source).toContain("hasPermission(ctx.permissions, permission)");
+ for (const permission of ["invoice:view", "stock:view", "supplier_bill:view", "sales_order:view"]) expect(source).toContain(`can("${permission}")`);
 });

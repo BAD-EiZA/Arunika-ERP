@@ -1,13 +1,8 @@
 import { prisma } from "@/lib/db";
 import { nextDocumentNumber } from "@/lib/document-number";
 import { conflict, notFound, validationError } from "@/lib/errors";
-<<<<<<< HEAD
-import { money, toPrismaMoney } from "@/lib/money";
-import { postFromRule } from "@/server/services/accounting";
-=======
 import { lineTotal, money, qty, sumMoney, toPrismaDecimal, toPrismaMoney } from "@/lib/money";
 import { postFromRule, postJournal } from "@/server/services/accounting";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
 /** Financial leg only: stock/COGS was already corrected once when the return was posted. */
 export async function createCreditNoteFromReturn(input: { companyId: string; userId: string; salesReturnId: string; reason?: string }) {
@@ -16,44 +11,6 @@ export async function createCreditNoteFromReturn(input: { companyId: string; use
     include: { items: true },
   });
   if (!salesReturn) throw notFound("Sales return tidak ditemukan");
-<<<<<<< HEAD
-  if (salesReturn.status !== "POSTED") {
-    throw conflict("Sales return harus POSTED dulu");
-  }
-  // The journal credits AR; without an invoice the credit has no subledger document to allocate against.
-  const invoiceId = salesReturn.salesInvoiceId;
-  if (!invoiceId) throw validationError("Retur tanpa invoice tidak dapat diterbitkan sebagai credit note");
-
-  return prisma.$transaction(async (tx) => {
-    // Match customer payments' invoice lock and return posting's invoice-before-return order.
-    await tx.$queryRaw`SELECT id FROM "SalesInvoice" WHERE id = ${invoiceId} AND "companyId" = ${input.companyId} FOR NO KEY UPDATE`;
-    await tx.$queryRaw`SELECT id FROM "SalesReturn" WHERE id = ${input.salesReturnId} AND "companyId" = ${input.companyId} FOR UPDATE`;
-    const existing = await tx.creditNote.findFirst({
-      where: {
-        companyId: input.companyId,
-        salesReturnId: input.salesReturnId,
-        status: { notIn: ["VOID", "CANCELLED", "REJECTED"] },
-      },
-    });
-    if (existing) throw conflict("Credit note untuk retur ini sudah dibuat");
-
-    const invoice = await tx.salesInvoice.findFirst({
-      where: { id: invoiceId, companyId: input.companyId, customerId: salesReturn.customerId },
-    });
-    if (!invoice) throw notFound("Invoice retur tidak ditemukan untuk pelanggan ini");
-    if (!["ISSUED", "OPEN", "PARTIALLY_PAID", "OVERDUE"].includes(invoice.status)) {
-      throw conflict("Invoice tidak dapat menerima credit note");
-    }
-    const subtotal = money(salesReturn.subtotal);
-    const tax = money(salesReturn.taxAmount);
-    const credit = money(salesReturn.total);
-    if (!credit.isFinite() || !subtotal.isFinite() || !tax.isFinite() || subtotal.lt(0) || tax.lt(0) || credit.lte(0) || !credit.eq(subtotal.plus(tax))) {
-      throw validationError("Total credit note tidak valid");
-    }
-    const balance = money(invoice.balance).minus(credit);
-    if (balance.lt(0)) throw conflict("Credit note melebihi saldo invoice; refund belum didukung");
-
-=======
   if (salesReturn.status !== "POSTED") throw conflict("Sales return harus POSTED dulu");
   // Exclusive source settlement: a return already settled by refund or replacement must not also issue a CN.
   if (salesReturn.refundedAt) throw conflict("Refund sudah diposting untuk return ini");
@@ -66,7 +23,6 @@ export async function createCreditNoteFromReturn(input: { companyId: string; use
     if (!current || current.status !== "POSTED" || current.refundedAt || current.replacementDeliveryId || current.settlementStatus === "REPLACED" || replacement) throw conflict("Return sudah diselesaikan via refund/replacement");
     const existing = await tx.creditNote.findUnique({ where: { companyId_salesReturnId: { companyId: input.companyId, salesReturnId: salesReturn.id } } });
     if (existing) return existing;
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const number = await nextDocumentNumber(tx, input.companyId, "CN");
     const lines = salesReturn.items.map((i) => ({
       productId: i.productId,
@@ -81,11 +37,7 @@ export async function createCreditNoteFromReturn(input: { companyId: string; use
         companyId: input.companyId,
         number,
         customerId: salesReturn.customerId,
-<<<<<<< HEAD
-        salesInvoiceId: invoiceId,
-=======
         salesInvoiceId: salesReturn.salesInvoiceId,
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         salesReturnId: salesReturn.id,
         status: "ISSUED",
         reason: input.reason || salesReturn.reason,
@@ -105,8 +57,6 @@ export async function createCreditNoteFromReturn(input: { companyId: string; use
       sourceDocType: "CreditNote",
       sourceDocId: note.id,
       description: `CN ${note.number}`,
-<<<<<<< HEAD
-=======
       amount: note.subtotal.toString(),
       taxAmount: note.taxAmount.toString(),
       idempotencyKey: `je:cn:${note.id}`,
@@ -152,21 +102,12 @@ export async function createCreditNoteManual(input: {
       sourceDocType: "CreditNote",
       sourceDocId: note.id,
       description: `CN ${note.number}`,
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       amount: subtotal.toString(),
-      taxAmount: tax.toString(),
+      taxAmount: taxAmount.toString(),
       idempotencyKey: `je:cn:${note.id}`,
       postedById: input.userId,
     });
 
-<<<<<<< HEAD
-    await tx.salesInvoice.update({
-      where: { id: invoice.id },
-      data: { balance: toPrismaMoney(balance), status: balance.isZero() ? "PAID" : invoice.status },
-    });
-    return note;
-  }, { isolationLevel: "ReadCommitted" });
-=======
     return note;
   }, { isolationLevel: "Serializable" });
 }
@@ -241,5 +182,4 @@ export async function createDebitNoteFromPurchaseReturn(input: { companyId: stri
 
     return note;
   }, { isolationLevel: "Serializable" });
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 }

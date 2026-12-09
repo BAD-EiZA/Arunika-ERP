@@ -150,19 +150,22 @@ export function PayrollClient() {
               mutation.mutate(
                 {
                   action: "prepare",
-<<<<<<< HEAD
                   ...formToObject(form),
+                  components: (data?.employees ?? []).map((employee) => {
+                    const values = formToObject(form);
+                    return {
+                      employeeId: employee.id,
+                      thr: String(values[`thr_${employee.id}`] ?? "0"),
+                      bonusRegular: String(values[`regular_${employee.id}`] ?? "0"),
+                      bonusIrregular: String(values[`irregular_${employee.id}`] ?? "0"),
+                      overtimeHours: String(values[`hours_${employee.id}`] ?? "0"),
+                      voluntaryDeduction: String(values[`deduction_${employee.id}`] ?? "0"),
+                    };
+                  }),
                 },
                 {
                   onSuccess: () => {
                     form.reset();
-=======
-                  ...formToObject(e.currentTarget),
-                  components: (data?.employees ?? []).map(employee => { const values = formToObject(e.currentTarget); return { employeeId: employee.id, thr: String(values[`thr_${employee.id}`] ?? "0"), bonusRegular: String(values[`regular_${employee.id}`] ?? "0"), bonusIrregular: String(values[`irregular_${employee.id}`] ?? "0"), overtimeHours: String(values[`hours_${employee.id}`] ?? "0"), voluntaryDeduction: String(values[`deduction_${employee.id}`] ?? "0") }; }),
-                },
-                {
-                  onSuccess: () => {
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
                     setShowPrepare(false);
                   },
                 },

@@ -2,12 +2,7 @@ import { assertRequestAccess, requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
-<<<<<<< HEAD
-  approvePurchaseReturn,
-  approveSalesReturn,
-=======
   approveReturn, approveReturnSettlement, releaseSalesReturn, disposeSalesReturn, refundSalesReturn, replaceSalesReturn, advanceClaim,
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   createClaim,
   createPurchaseReturn,
   createSalesReturn,
@@ -167,19 +162,6 @@ export async function POST(req: Request) {
       action?:
         | "sales_return"
         | "approve_sales_return"
-<<<<<<< HEAD
-        | "post_sales_return"
-        | "purchase_return"
-        | "approve_purchase_return"
-        | "post_purchase_return"
-        | "claim";
-      id?: string;
-      salesInvoiceId?: string;
-      customerId?: string;
-      supplierId?: string;
-      warehouseId?: string;
-      reason?: string;
-=======
         | "approve_purchase_return"
         | "post_sales_return"
         | "post_purchase_return"
@@ -196,7 +178,6 @@ export async function POST(req: Request) {
         salesInvoiceId?: string;
         purchaseOrderId?: string;
         idempotencyKey?: string;
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       claimType?: string;
       partnerName?: string;
       amount?: string | number;
@@ -210,23 +191,7 @@ export async function POST(req: Request) {
       }>;
     };
 
-<<<<<<< HEAD
-    if (body.action === "approve_sales_return") {
-      const ctx = await requirePermission("return:approve");
-      const doc = await approveSalesReturn({ companyId: ctx.companyId, id: String(body.id ?? "") });
-      return { salesReturn: { id: doc.id, status: doc.status } };
-    }
-
-    if (body.action === "approve_purchase_return") {
-      const ctx = await requirePermission("return:approve");
-      const doc = await approvePurchaseReturn({ companyId: ctx.companyId, id: String(body.id ?? "") });
-      return { purchaseReturn: { id: doc.id, status: doc.status } };
-    }
-
-    if (body.action === "post_sales_return") {
-=======
     if (["release", "dispose", "approve_settlement", "refund", "replacement"].includes(body.action ?? "")) {
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       const ctx = await requirePermission("return:post");
       await requirePermission("return:approve");
       const doc = await prisma.salesReturn.findFirst({ where: { id: String(body.id ?? ""), companyId: ctx.companyId } });
@@ -322,7 +287,6 @@ export async function POST(req: Request) {
       customerId: String(body.customerId ?? ""),
       salesInvoiceId: body.salesInvoiceId,
       warehouseId: body.warehouseId,
-      salesInvoiceId: body.salesInvoiceId,
       reason: body.reason,
       idempotencyKey: body.idempotencyKey,
       items: (body.items ?? []).map((i) => ({

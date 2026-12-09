@@ -2,7 +2,7 @@ import { POST } from '@/app/api/erp/supplier-bills/route';
 import { createSupplierBill } from '@/server/services/procurement';
 
 jest.mock('@/lib/db', () => ({ prisma: {} }));
-jest.mock('@/lib/auth', () => ({ requirePermission: async () => ({ companyId: 'c', user: { id: 'u' } }) }));
+jest.mock('@/lib/auth', () => ({ requirePermission: async () => ({ companyId: 'c', user: { id: 'u' } }), assertRequestAccess: async () => undefined }));
 jest.mock('@/lib/api-view', () => ({ requireView: async () => ({ companyId: 'c' }) }));
 jest.mock('@/server/services/procurement', () => ({ createSupplierBill: jest.fn() }));
 

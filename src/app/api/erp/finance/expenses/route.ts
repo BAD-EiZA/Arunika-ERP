@@ -1,9 +1,5 @@
-<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
-import { requirePermission } from "@/lib/auth";
-=======
 import { assertRequestAccess, requireIdempotencyKey, requirePermission } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -16,11 +12,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-<<<<<<< HEAD
     const ctx = await requireView("finance/expenses");
-=======
-    const ctx = await requirePermission("journal:view");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [claims, accounts] = await Promise.all([
       prisma.expenseClaim.findMany({
         where: { companyId: ctx.companyId },
@@ -55,7 +47,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   return withApiHandler(async () => {
-    const idempotencyKey = requireIdempotencyKey(req);
+    requireIdempotencyKey(req);
     const body = (await req.json()) as {
       action?: "create" | "approve" | "post";
       id?: string;

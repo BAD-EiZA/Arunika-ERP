@@ -10,7 +10,10 @@ import {
 const prismaMock = {
   employee: { create: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
   attendanceRecord: { upsert: jest.fn(), findFirst: jest.fn() },
-  leaveRequest: { create: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
+  leaveRequest: { create: jest.fn(), findFirst: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
+  payrollPolicy: { findFirst: jest.fn() },
+  leaveLedger: { findMany: jest.fn(), create: jest.fn() },
+  $transaction: jest.fn(async (fn: (tx: unknown) => unknown) => fn(prismaMock)),
 };
 
 jest.mock("@/lib/db", () => ({
@@ -54,7 +57,7 @@ describe("hr", () => {
     prismaMock.attendanceRecord.upsert.mockResolvedValue({ id: "attendance-a" });
     await expect(recordAttendance({ companyId: "company-a", employeeId: "employee-a", workDate, checkIn, checkOut, notes: "On site" })).resolves.toEqual({ id: "attendance-a" });
     expect(prismaMock.attendanceRecord.upsert).toHaveBeenCalledWith({
-      where: { employeeId_workDate: { employeeId: "employee-a", workDate } },
+      where: { companyId: "company-a", employeeId_workDate: { employeeId: "employee-a", workDate } },
       create: expect.objectContaining({ companyId: "company-a", employeeId: "employee-a", checkIn, checkOut, notes: "On site", status: "PRESENT" }),
       update: { checkIn, checkOut, notes: "On site", status: "PRESENT" },
     });
@@ -87,7 +90,7 @@ describe("hr", () => {
 
   it("rejects non-positive leave days before writing", async () => {
     for (const days of [0, -1]) {
-      await expect(createLeaveRequest({ ...leaveInput, days })).rejects.toThrow("Hari cuti harus > 0");
+      await expect(createLeaveRequest({ ...leaveInput, days })).rejects.toThrow(/Hari cuti harus/);
     }
     expect(prismaMock.leaveRequest.create).not.toHaveBeenCalled();
   });
@@ -119,23 +122,31 @@ describe("hr", () => {
 
   it("does not approve a leave request missing from this company", async () => {
     prismaMock.leaveRequest.findFirst.mockResolvedValue(null);
-    await expect(approveLeaveRequest("company-a", "leave-b")).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(approveLeaveRequest("company-a", "leave-b", "checker")).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(prismaMock.leaveRequest.findFirst).toHaveBeenCalledWith({ where: { id: "leave-b", companyId: "company-a" } });
     expect(prismaMock.leaveRequest.update).not.toHaveBeenCalled();
   });
 
   it("does not reapprove a non-pending leave request", async () => {
     prismaMock.leaveRequest.findFirst.mockResolvedValue({ id: "leave-a", status: "APPROVED" });
-    await expect(approveLeaveRequest("company-a", "leave-a")).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(prismaMock.leaveRequest.update).not.toHaveBeenCalled();
+    await expect(approveLeaveRequest("company-a", "leave-a", "checker")).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(prismaMock.leaveRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("requires a checker before approving leave", async () => {
+    await expect(approveLeaveRequest("company-a", "leave-a")).rejects.toThrow("Checker cuti wajib");
+    expect(prismaMock.leaveRequest.findFirst).not.toHaveBeenCalled();
   });
 
   it("approves pending leave after company-scoped lookup", async () => {
-    prismaMock.leaveRequest.findFirst.mockResolvedValue({ id: "leave-a", status: "PENDING_APPROVAL" });
-    prismaMock.leaveRequest.update.mockResolvedValue({ id: "leave-a", status: "APPROVED" });
-    await expect(approveLeaveRequest("company-a", "leave-a")).resolves.toMatchObject({ status: "APPROVED" });
+    prismaMock.leaveRequest.findFirst.mockResolvedValue({ id: "leave-a", status: "PENDING_APPROVAL", employeeId: "employee-a", leaveType: "ANNUAL", startDate: new Date("2026-01-05"), days: "2" });
+    prismaMock.payrollPolicy.findFirst.mockResolvedValue({ config: { leave: { ANNUAL: { allowNegative: false } } } });
+    prismaMock.leaveLedger.findMany.mockResolvedValue([{ days: "12" }]);
+    prismaMock.leaveRequest.updateMany.mockResolvedValue({ count: 1 });
+    await expect(approveLeaveRequest("company-a", "leave-a", "checker")).resolves.toMatchObject({ status: "APPROVED" });
     expect(prismaMock.leaveRequest.findFirst).toHaveBeenCalledWith({ where: { id: "leave-a", companyId: "company-a" } });
-    expect(prismaMock.leaveRequest.update).toHaveBeenCalledWith({ where: { id: "leave-a" }, data: { status: "APPROVED", approvedAt: expect.any(Date) } });
+    expect(prismaMock.leaveRequest.updateMany).toHaveBeenCalledWith({ where: { id: "leave-a", companyId: "company-a", status: "PENDING_APPROVAL" }, data: { status: "APPROVED", approvedAt: expect.any(Date) } });
+    expect(prismaMock.leaveLedger.create).toHaveBeenCalledWith({ data: expect.objectContaining({ days: "-2", sourceKey: "leave:leave-a", createdById: "checker" }) });
   });
 
   it("does not update an employee from another company", async () => {

@@ -1,9 +1,5 @@
-<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
-import { requirePermission } from "@/lib/auth";
-=======
 import { assertRequestAccess, requirePermission } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -20,13 +16,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-<<<<<<< HEAD
     const ctx = await requireView("finance/bank");
-    const [accounts, glAccounts] = await Promise.all([
-=======
-    const ctx = await requirePermission("bank_account:view");
     const [accounts, glAccounts, journalLines] = await Promise.all([
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       prisma.bankAccount.findMany({
         where: { companyId: ctx.companyId },
         include: {

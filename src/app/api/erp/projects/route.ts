@@ -70,7 +70,6 @@ export async function GET() {
           billableAmount: t.billableAmount.toString(),
           plannedHours: t.plannedHours.toString(),
           actualHours: t.actualHours.toString(),
-          status: t.status,
         })),
         timesheets: p.timesheets.map((t) => ({
           id: t.id,

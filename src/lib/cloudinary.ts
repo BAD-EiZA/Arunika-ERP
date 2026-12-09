@@ -34,16 +34,12 @@ export function createUploadSignature(input: {
   const params = {
     timestamp,
     folder: input.folder,
-<<<<<<< HEAD
-    overwrite: "false",
-=======
     public_id: input.publicId,
     type: privateUpload ? "authenticated" : "upload",
     overwrite: false,
     allowed_formats: privateUpload ? "pdf,jpg,png,webp" : "jpg,png,webp",
     max_file_size: (privateUpload ? 10 : 5) * 1024 * 1024,
     ...(context ? { context } : {}),
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   };
   if (!input.publicId) delete params.public_id;
 
@@ -57,7 +53,6 @@ export function createUploadSignature(input: {
     apiKey: process.env.CLOUDINARY_API_KEY as string,
     timestamp,
     folder: input.folder,
-    overwrite: "false",
     publicId: input.publicId,
     type: privateUpload ? "authenticated" : "upload",
     signature,

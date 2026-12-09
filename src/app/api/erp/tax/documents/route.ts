@@ -1,11 +1,7 @@
-<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
-import { requirePermission } from "@/lib/auth";
-=======
 import { z } from "zod";
 import { validationError } from "@/lib/errors";
 import { assertRequestAccess, requirePermission } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -25,11 +21,7 @@ const documentInput = z.discriminatedUnion("action", [
 
 export async function GET() {
   return withApiHandler(async () => {
-<<<<<<< HEAD
     const ctx = await requireView("tax/documents");
-=======
-    const ctx = await requirePermission("tax:view");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const docs = await prisma.taxDocument.findMany({
       where: { companyId: ctx.companyId },
       orderBy: { createdAt: "desc" },

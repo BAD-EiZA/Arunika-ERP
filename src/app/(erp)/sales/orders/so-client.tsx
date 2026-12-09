@@ -59,23 +59,15 @@ export function SalesOrdersClient() {
   const query = useSalesOrdersQuery();
   const mutation = useSalesOrderMutation();
   const data = query.data;
-<<<<<<< HEAD
   const [draftLines, setLines] = useState<LineItemDraft[] | null>(null);
-=======
-  const [draftLines, setLines] = useState<LineItemDraft[]>([]);
-  const lines = draftLines.length ? draftLines : data?.products?.length ? createInitialLines(data.products, "sell") : [];
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   const [showCreate, setShowCreate] = useState(false);
   const [filter, setFilter] = useState<SoFilter>("ALL");
 
   const orders = data?.orders ?? [];
 
-<<<<<<< HEAD
   const lines = draftLines ?? (data?.products?.length ? createInitialLines(data.products, "sell") : []);
   const resetLines = () => setLines(null);
 
-=======
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   const stats = useMemo(() => {
     let draft = 0;
     let pending = 0;

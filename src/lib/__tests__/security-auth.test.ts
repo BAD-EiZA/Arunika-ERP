@@ -61,6 +61,6 @@ test('stale tenant cookie cannot switch writes to a different tenant', async () 
 test('custom role names never inherit system privileges', async () => {
   db.user.findFirst.mockResolvedValue(local);
   db.user.findUnique.mockResolvedValue(local);
-  db.membership.findMany.mockResolvedValue([{ companyId: 'current', company: { isActive: true }, role: { code: 'OWNER', isSystem: false, permissions: [] }, branchAccess: [], warehouseAccess: [] }]);
+  db.membership.findMany.mockResolvedValue([{ companyId: 'current', company: { isActive: true }, role: { code: 'OWNER', isSystem: false, isActive: true, permissions: [] }, branchAccess: [], warehouseAccess: [] }]);
   expect((await getTenantContext())?.permissions).toEqual(new Set());
 });

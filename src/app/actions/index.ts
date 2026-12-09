@@ -9,7 +9,6 @@ import {
   clearActiveCompanyId,
   listUserCompanies,
   requirePermission,
-  requireTenant,
   requireUser,
   setActiveCompanyId,
 } from "@/lib/auth";

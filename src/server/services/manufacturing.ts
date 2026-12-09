@@ -44,7 +44,12 @@ export async function createBom(input: {
   if (input.items.some((i) => i.productId === input.finishedProductId)) {
     throw validationError("Komponen tidak boleh sama dengan finished good");
   }
-<<<<<<< HEAD
+  if (qty(input.quantity ?? 1).lte(0) || input.items.some((i) => qty(i.quantity).lte(0) || qty(i.scrapPct ?? 0).lt(0))) {
+    throw validationError("Kuantitas BOM harus positif, scrap tidak negatif");
+  }
+  const ids = [...new Set([input.finishedProductId, ...input.items.map((i) => i.productId)])];
+  const products = await prisma.product.findMany({ where: { id: { in: ids }, companyId: input.companyId } });
+  if (products.length !== ids.length) throw notFound("Produk BOM tidak ditemukan");
   const boms = await prisma.billOfMaterials.findMany({
     where: { companyId: input.companyId },
     include: { items: true },
@@ -64,14 +69,6 @@ export async function createBom(input: {
       }
     }
   }
-=======
-  if (qty(input.quantity ?? 1).lte(0) || input.items.some((i) => qty(i.quantity).lte(0) || qty(i.scrapPct ?? 0).lt(0))) {
-    throw validationError("Kuantitas BOM harus positif, scrap tidak negatif");
-  }
-  const ids = [...new Set([input.finishedProductId, ...input.items.map((i) => i.productId)])];
-  const products = await prisma.product.findMany({ where: { id: { in: ids }, companyId: input.companyId } });
-  if (products.length !== ids.length) throw notFound("Produk BOM tidak ditemukan");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   return prisma.billOfMaterials.create({
     data: {
       companyId: input.companyId,
@@ -106,7 +103,6 @@ export async function createRouting(input: {
   }>;
 }) {
   if (!input.steps.length) throw validationError("Routing minimal 1 step");
-<<<<<<< HEAD
   if (new Set(input.steps.map((s) => s.sequence)).size !== input.steps.length ||
       input.steps.some((s) => !Number.isSafeInteger(s.sequence) || s.sequence <= 0 || !s.name.trim() ||
         money(s.setupMinutes ?? 0).lt(0) || money(s.runMinutes ?? 0).lt(0))) {
@@ -119,11 +115,6 @@ export async function createRouting(input: {
   if (new Set(centers.map((c) => c.id)).size !== new Set(input.steps.map((s) => s.workCenterId)).size) {
     throw validationError("Work center tidak aktif atau bukan milik perusahaan");
   }
-=======
-  const ids = [...new Set(input.steps.map((s) => s.workCenterId))];
-  const centers = await prisma.workCenter.findMany({ where: { id: { in: ids }, companyId: input.companyId } });
-  if (centers.length !== ids.length) throw notFound("Work center tidak ditemukan");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   return prisma.routing.create({
     data: {
       companyId: input.companyId,
@@ -164,16 +155,12 @@ export async function createProductionOrder(input: {
     throw validationError("Rate tidak boleh negatif");
   }
 
-<<<<<<< HEAD
   const create = async (tx: Prisma.TransactionClient) => {
-=======
-  return prisma.$transaction(async (tx) => {
     const product = await tx.product.findFirst({ where: { id: input.finishedProductId, companyId: input.companyId } });
     if (!product) throw notFound("Produk tidak ditemukan");
     if (input.warehouseId && !await tx.warehouse.findFirst({ where: { id: input.warehouseId, companyId: input.companyId } })) {
       throw notFound("Warehouse tidak ditemukan");
     }
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const number = await nextDocumentNumber(tx, input.companyId, "MO");
     let materials: Array<{
       productId: string;
@@ -526,14 +513,6 @@ export async function completeProductionOrder(input: {
     const accumulated = materialCost
       .plus(money(order.laborCost))
       .plus(money(order.overheadCost));
-<<<<<<< HEAD
-    const unitCost = input.unitCost
-      ? money(input.unitCost)
-      : completeQty.gt(0)
-        ? totalCost.div(completeQty)
-        : money(0);
-    if (unitCost.lt(0)) throw validationError("Unit cost tidak boleh negatif");
-=======
     const priorReceipts = await tx.productionCostEntry.aggregate({
       where: { productionOrderId: order.id, costType: "FINISHED_GOOD" },
       _sum: { amount: true },
@@ -543,10 +522,10 @@ export async function completeProductionOrder(input: {
     const done = nextCompleted.gte(qty(order.plannedQty));
     const batchCost = done ? unallocated : unallocated.mul(completeQty).div(remaining).toDecimalPlaces(2);
     const unitCost = batchCost.div(completeQty);
+    if (input.unitCost !== undefined && money(input.unitCost).lt(0)) throw validationError("Unit cost tidak boleh negatif");
     if (input.unitCost !== undefined && !money(input.unitCost).eq(unitCost)) {
       throw validationError("Override unitCost tidak boleh menyimpang dari biaya WIP");
     }
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
     const key = newIdempotencyKey("mo-fg");
     await postStockMovement(tx, {

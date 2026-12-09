@@ -163,7 +163,6 @@ export async function recordAttendance(input: {
   status?: string;
   notes?: string;
 }) {
-<<<<<<< HEAD
   if (![input.workDate, input.checkIn, input.checkOut].every((date) => date === undefined || date === null || Number.isFinite(date.getTime()))) {
     throw validationError("Tanggal absensi tidak valid");
   }
@@ -174,14 +173,7 @@ export async function recordAttendance(input: {
   const checkIn = input.checkIn === undefined ? existing?.checkIn : input.checkIn;
   const checkOut = input.checkOut === undefined ? existing?.checkOut : input.checkOut;
   if (checkIn && checkOut && checkOut < checkIn) throw validationError("Jam keluar mendahului jam masuk");
-=======
-  const employee = await prisma.employee.findFirst({
-    where: { id: input.employeeId, companyId: input.companyId },
-  });
-  if (!employee) throw notFound("Karyawan tidak ditemukan");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   return prisma.attendanceRecord.upsert({
-
     where: {
       companyId: input.companyId,
       employeeId_workDate: {
@@ -216,7 +208,6 @@ export async function createLeaveRequest(input: {
   days: string | number;
   reason?: string;
 }) {
-<<<<<<< HEAD
   const start = input.startDate.getTime();
   const end = input.endDate.getTime();
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) {
@@ -228,21 +219,17 @@ export async function createLeaveRequest(input: {
   } catch {
     throw validationError("Jumlah hari cuti tidak valid");
   }
-  if (!days.isFinite() || days.lte(0)) throw validationError("Hari cuti harus > 0");
-  const calendarDays = Math.floor(end / 86_400_000) - Math.floor(start / 86_400_000) + 1;
-  if (days.decimalPlaces() > 2 || days.gt(calendarDays)) {
-    throw validationError("Jumlah hari cuti melebihi rentang tanggal atau memiliki lebih dari dua desimal");
+  if (!days.isFinite() || days.lte(0) || !days.mod(0.5).eq(0)) {
+    throw validationError("Hari cuti harus kelipatan setengah hari positif");
   }
-=======
-  if (!Number.isFinite(input.startDate.getTime()) || !Number.isFinite(input.endDate.getTime())) throw validationError("Tanggal cuti tidak valid");
-  const days = qty(input.days);
-  if (!days.isFinite() || days.lte(0) || !days.mod(.5).eq(0)) throw validationError("Hari cuti harus kelipatan setengah hari positif");
-  if (input.endDate < input.startDate || days.gt(Math.floor((input.endDate.getTime()-input.startDate.getTime())/86400000)+1)) throw validationError("Periode cuti tidak valid");
+  const calendarDays = Math.floor(end / 86_400_000) - Math.floor(start / 86_400_000) + 1;
+  if (days.gt(calendarDays)) {
+    throw validationError("Jumlah hari cuti melebihi rentang tanggal");
+  }
   const employee = await prisma.employee.findFirst({
     where: { id: input.employeeId, companyId: input.companyId },
   });
   if (!employee) throw notFound("Karyawan tidak ditemukan");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   return prisma.leaveRequest.create({
     data: {
       companyId: input.companyId,

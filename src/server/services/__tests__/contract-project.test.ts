@@ -1,5 +1,5 @@
 import { createPurchaseContract, amendPurchaseContract, approvePurchaseContract, createPurchaseOrder, createSupplierBill } from "../procurement";
-const tx = { purchaseContract: { findFirst: jest.fn(), updateMany: jest.fn() }, purchaseContractItem: { updateMany: jest.fn(), update: jest.fn() }, purchaseOrder: { findFirst: jest.fn(), create: jest.fn() }, supplierBill: { findFirst: jest.fn(), create: jest.fn() }, goodsReceipt: { findMany: jest.fn() } };
+const tx = { $queryRaw: jest.fn(), supplier: { findFirst: jest.fn(async () => ({ id: "s" })) }, product: { count: jest.fn(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.length) }, purchaseContract: { findFirst: jest.fn(), updateMany: jest.fn() }, purchaseContractItem: { updateMany: jest.fn(), update: jest.fn() }, purchaseOrder: { findFirst: jest.fn(), create: jest.fn() }, supplierBill: { findFirst: jest.fn(), create: jest.fn() }, goodsReceipt: { findMany: jest.fn() } };
 const db = { purchaseContract: tx.purchaseContract, $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)) };
 jest.mock("@/lib/db", () => ({ get prisma() { return db; } }));
 jest.mock("@/lib/audit", () => ({ writeAudit: jest.fn() }));
@@ -8,7 +8,7 @@ jest.mock("../accounting", () => ({ postFromRule: jest.fn() }));
 jest.mock("../notifications", () => ({ notifyUser: jest.fn() }));
 jest.mock("../inventory", () => ({ postStockMovement: jest.fn() }));
 const base = { companyId: "c", userId: "u", supplierId: "s", items: [{ productId: "p", quantity: 2, unitPrice: 10 }] };
-beforeEach(() => { jest.clearAllMocks(); tx.purchaseOrder.findFirst.mockResolvedValue(null); });
+beforeEach(() => { jest.clearAllMocks(); tx.purchaseOrder.findFirst.mockResolvedValue(null); tx.goodsReceipt.findMany.mockResolvedValue([]); });
 it("amendment increments version and requires fresh approval", async () => {
  const contract = { id: "k", status: "APPROVED", version: 1, ceilingAmount: "100", items: [{ id: "i", productId: "p", quantity: "10", ceilingAmount: "100" }] };
  tx.purchaseContract.findFirst.mockResolvedValue(contract);
@@ -42,7 +42,7 @@ it("rejects stale concurrent reservation", async () => {
 });
 it("rejects supplier mismatch on PO", async () => {
  tx.purchaseOrder.findFirst.mockResolvedValue({ id: "po", supplierId: "other" });
- await expect(createSupplierBill({ ...base, purchaseOrderId: "po", items: [{ description: "x", quantity: 1, unitPrice: 1 }] })).rejects.toThrow("Pemasok PO tidak sesuai");
+ await expect(createSupplierBill({ ...base, purchaseOrderId: "po", items: [{ description: "x", quantity: 1, unitPrice: 1 }] })).rejects.toThrow(/Pemasok PO tidak sesuai|PO bukan milik pemasok ini/);
 });
 it("rejects supplier mismatch on GR", async () => {
  tx.purchaseOrder.findFirst.mockResolvedValue({ id: "po", supplierId: "s" });
@@ -63,5 +63,6 @@ it("reserves call-off quantities once on replay", async () => {
 });
 it("rejects duplicate supplier invoice before posting", async () => {
  tx.supplierBill.findFirst.mockResolvedValue({ id: "old" });
- await expect(createSupplierBill({ ...base, supplierInvoiceNo: "INV/1", items: [{ description: "x", quantity: 1, unitPrice: 1 }] })).rejects.toThrow("Nomor invoice pemasok sudah digunakan");
+ tx.purchaseOrder.findFirst.mockResolvedValue({ id: "po", supplierId: "s", status: "APPROVED" });
+ await expect(createSupplierBill({ ...base, purchaseOrderId: "po", supplierInvoiceNo: "INV/1", items: [{ description: "x", quantity: 1, unitPrice: 1 }] })).rejects.toThrow(/Nomor (invoice|faktur) pemasok sudah digunakan/);
 });

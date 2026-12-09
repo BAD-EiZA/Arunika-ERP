@@ -1,7 +1,4 @@
-<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
-=======
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
@@ -11,11 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-<<<<<<< HEAD
     const ctx = await requireView("ai");
-=======
-    const ctx = await requirePermission("report:view");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const insights = await prisma.aiInsight.findMany({
       where: { companyId: ctx.companyId },
       orderBy: { createdAt: "desc" },

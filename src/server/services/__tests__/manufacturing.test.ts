@@ -10,23 +10,18 @@ import {
 } from "@/server/services/manufacturing";
 
 const prismaMock = {
-<<<<<<< HEAD
+  product: { findMany: jest.fn(async () => [{ id: "fg" }, { id: "rm" }]), findFirst: jest.fn(async () => ({ id: "fg" })) },
+  warehouse: { findFirst: jest.fn(async () => ({ id: "w" })) },
   workCenter: { create: jest.fn(), findMany: jest.fn() },
   billOfMaterials: { create: jest.fn(), findMany: jest.fn() },
   routing: { findFirst: jest.fn(), create: jest.fn() },
-=======
-  product: { findMany: jest.fn(async () => [{ id: "fg" }, { id: "rm" }]) },
-  workCenter: { create: jest.fn() },
-  billOfMaterials: { create: jest.fn() },
-  productionCostEntry: { aggregate: jest.fn(async () => ({ _sum: { amount: "0" } })) },
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   productionOrder: {
     findFirst: jest.fn(),
     update: jest.fn(),
     create: jest.fn(),
   },
   productionMaterial: { update: jest.fn(), findMany: jest.fn() },
-  productionCostEntry: { create: jest.fn(), createMany: jest.fn() },
+  productionCostEntry: { aggregate: jest.fn(async () => ({ _sum: { amount: "0" } })), create: jest.fn(), createMany: jest.fn() },
   productionStep: { update: jest.fn() },
   $transaction: jest.fn(),
 };
@@ -116,6 +111,8 @@ describe("manufacturing", () => {
       unitCost: 25, totalCost: 100 }],
   });
   const flowInput = { companyId: "c", userId: "u", productionOrderId: "o", warehouseId: "w" };
+  // Completion requires every material to be fully issued first.
+  const issuedOrder = () => ({ ...order(), materials: order().materials.map((m) => ({ ...m, issuedQty: m.plannedQty })) });
 
   it("issues remaining materials, records costs, rejects excess", async () => {
     prismaMock.productionOrder.findFirst.mockResolvedValue(order());
@@ -133,7 +130,7 @@ describe("manufacturing", () => {
   });
 
   it("completes FG with costing, rejects excess, propagates posting failures", async () => {
-    prismaMock.productionOrder.findFirst.mockResolvedValue(order());
+    prismaMock.productionOrder.findFirst.mockResolvedValue(issuedOrder());
     await completeProductionOrder({ ...flowInput, quantity: 2 });
     expect(prismaMock.productionOrder.update).toHaveBeenCalledWith({
       where: { id: "o" }, data: expect.objectContaining({
@@ -185,7 +182,7 @@ describe("manufacturing", () => {
   });
 
   it("complete rejects negative unit cost", async () => {
-    prismaMock.productionOrder.findFirst.mockResolvedValue(order());
+    prismaMock.productionOrder.findFirst.mockResolvedValue(issuedOrder());
     await expect(completeProductionOrder({ ...flowInput, quantity: 1, unitCost: -5 }))
       .rejects.toThrow("Unit cost tidak boleh negatif");
   });

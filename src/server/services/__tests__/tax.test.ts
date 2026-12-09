@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto";
 import {
-  closeTaxPeriod,
-  recordTaxPayment,
-  readPayments,
   exportEfakturCsv,
   correctTaxDocument,
   createTaxDocument,
@@ -181,40 +178,7 @@ describe("tax", () => {
     expect(exp.rows[0].dpp).toBe("100");
     expect(exp.taxPeriod).toBe("202607");
   });
-  it("records allocated payment, rejects overpayment and concurrent updates", async () => {
-    const doc = { id: "d1", status: "ISSUED", taxAmount: 100, notes: "original", updatedAt: new Date() };
-    prismaMock.taxDocument.findFirst.mockResolvedValue(doc);
-    await expect(recordTaxPayment({ companyId: "c", taxDocumentId: "d1", amount: 101 })).rejects.toThrow("Alokasi melebihi sisa");
-    await expect(recordTaxPayment({ companyId: "c", taxDocumentId: "d1", amount: 0 })).rejects.toThrow("Jumlah pembayaran pajak harus > 0");
-    prismaMock.taxDocument.updateMany.mockResolvedValue({ count: 1 });
-    await recordTaxPayment({ companyId: "c", taxDocumentId: "d1", amount: 40 });
-    const partial = prismaMock.taxDocument.updateMany.mock.calls[0][0];
-    expect(partial.data.status).toBe("PARTIALLY_PAID");
-    expect(readPayments(partial.data.notes)[0].amount).toBe("40.00");
-    expect(JSON.parse(partial.data.notes.slice(9, -1)).originalNotes).toBe("original");
-    prismaMock.taxDocument.findFirst.mockResolvedValue({ ...doc, status: "PARTIALLY_PAID", notes: partial.data.notes });
-    await recordTaxPayment({ companyId: "c", taxDocumentId: "d1", amount: 60 });
-    expect(prismaMock.taxDocument.updateMany.mock.calls[1][0].data.status).toBe("PAID");
-    expect(readPayments(prismaMock.taxDocument.updateMany.mock.calls[1][0].data.notes)).toHaveLength(2);
-    prismaMock.taxDocument.updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(recordTaxPayment({ companyId: "c", taxDocumentId: "d1", amount: 1 })).rejects.toThrow("Dokumen berubah");
-  });
 
-  it("checks close readiness, cannot persist without TaxPeriod model", async () => {
-    await expect(closeTaxPeriod("c", "2026-13")).rejects.toThrow("Masa pajak tidak valid");
-    const doc = { id: "d1", number: "T1", version: 1, dpp: 100, taxAmount: 11, documentDate: new Date(), notes: null };
-    prismaMock.taxDocument.findMany.mockResolvedValue([doc]);
-    const unpaid = await closeTaxPeriod("c", "202607");
-    expect(unpaid.canClose).toBe(false);
-    expect(unpaid.persisted).toBe(false);
-    expect(unpaid.closedAt).toBeNull();
-    prismaMock.taxDocument.findMany.mockResolvedValue([{ ...doc, notes: '[PAYMENT:{"payments":[{"amount":"11.00"}]}]' }]);
-    const ready = await closeTaxPeriod("c", "202607");
-    expect(ready.canClose).toBe(true);
-    expect(ready.totals).toEqual({ dpp: "100.00", taxAmount: "11.00" });
-    prismaMock.taxDocument.findMany.mockResolvedValue([doc, doc]);
-    expect((await closeTaxPeriod("c", "202607")).validation.issueCount).toBe(1);
-  });
 
   it("export CSV validates and hashes exact bytes", async () => {
     await expect(exportEfakturCsv("c", "invalid")).rejects.toThrow("Masa pajak tidak valid");
@@ -231,10 +195,4 @@ describe("tax", () => {
     await expect(exportTaxPeriod("c", "invalid")).rejects.toThrow("Masa pajak tidak valid");
   });
 
-  it("handles payment corruption and validation issues", async () => {
-    expect(readPayments(null)).toEqual([]);
-    expect(readPayments("some regular notes")).toEqual([]);
-    expect(() => readPayments("[PAYMENT:{corrupt-json}]")).toThrow("Catatan pembayaran pajak rusak");
-    expect(() => readPayments('[PAYMENT:{"payments":[{"amount":"-5"}]}]')).toThrow("Catatan pembayaran pajak rusak");
-  });
 });

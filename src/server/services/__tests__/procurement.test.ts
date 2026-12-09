@@ -72,6 +72,8 @@ const makeTx = () => ({
   product: { count: jest.fn(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.length) },
   warehouse: { findFirst: jest.fn(async () => ({ id: "w" })) },
   auditLog: { create: jest.fn(async ({ data }) => data) },
+  goodsReceipt: { findMany: jest.fn(async () => []) },
+  requestForQuotation: { findFirst: jest.fn(async () => ({ id: "rfq1", status: "SENT" })), update: jest.fn() },
 });
 
 jest.mock("@/lib/db", () => ({
@@ -123,11 +125,7 @@ describe("procurement", () => {
             items: [{ id: "poi1", productId: "p1", quantity: "10", quantityReceived: "0", unitPrice: "100" }],
             supplier: { id: "s1", name: "Sup" },
           })),
-<<<<<<< HEAD
           findFirst: jest.fn(async () => ({ id: "po", supplierId: "s", status: "APPROVED" })),
-=======
-          findFirst: jest.fn(async () => ({ id: "po", supplierId: "s" })),
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
           update: jest.fn(async ({ data }: { data: unknown }) => data),
           item: {},
         },
@@ -269,12 +267,8 @@ describe("procurement", () => {
       fn({
         ...makeTx(),
         goodsReceipt: {
-<<<<<<< HEAD
-          findUnique: jest.fn(async () => ({ id: "exist", purchaseOrderId: "po", warehouseId: "w" })),
-=======
           findMany: jest.fn(async () => []),
           findUnique: jest.fn(async () => ({ id: "exist" })),
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         },
       }),
     );
@@ -285,12 +279,7 @@ describe("procurement", () => {
       warehouseId: "w",
       items: [{ productId: "p1", quantityReceived: 1 }],
       idempotencyKey: "k",
-<<<<<<< HEAD
-    });
-    expect(existing).toMatchObject({ id: "exist" });
-=======
     })).rejects.toThrow("Idempotensi");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
     // empty items
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
@@ -812,11 +801,8 @@ describe("procurement", () => {
     // award not found
     prismaMock.$transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) =>
       fn({
-<<<<<<< HEAD
         ...makeTx(),
-=======
         requestForQuotation: { findFirst: jest.fn(async () => ({ id: "rfq1", status: "SENT" })) },
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
         vendorQuotation: {
           findFirst: jest.fn(async () => null),
         },
@@ -923,7 +909,6 @@ describe("procurement", () => {
       companyId: "c",
       status: "POSTED",
       purchaseOrderId: "po",
-<<<<<<< HEAD
       supplierId: "s1",
       purchaseOrder: { companyId: "c", supplierId: "s1", id: "po", items: [{ productId: "p", quantity: "10", unitPrice: "10" }] },
       items: [{ productId: "p", quantityReceived: "10", unitCost: "10" }],
@@ -934,17 +919,6 @@ describe("procurement", () => {
       status: "OPEN",
       purchaseOrderId: "po",
       supplierId: "s1",
-=======
-      supplierId: "s",
-      status: "POSTED",
-      items: [{ quantityReceived: "10", unitCost: "10" }],
-    });
-    prismaMock.supplierBill.findFirst.mockResolvedValue({
-      id: "sb",
-      supplierId: "s",
-      purchaseOrderId: "po",
-      status: "OPEN",
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       subtotal: "100",
       items: [{ productId: "p", quantity: "10", unitPrice: "10" }],
     });
@@ -966,7 +940,6 @@ describe("procurement", () => {
       companyId: "c",
       status: "POSTED",
       purchaseOrderId: "po",
-<<<<<<< HEAD
       supplierId: "s1",
       purchaseOrder: { companyId: "c", supplierId: "s1", id: "po", items: [{ productId: "p", quantity: "10", unitPrice: "10" }] },
       items: [{ productId: "p", quantityReceived: "5", unitCost: "10" }],
@@ -977,17 +950,6 @@ describe("procurement", () => {
       status: "OPEN",
       purchaseOrderId: "po",
       supplierId: "s1",
-=======
-      supplierId: "s",
-      status: "POSTED",
-      items: [{ quantityReceived: "5", unitCost: "10" }],
-    });
-    prismaMock.supplierBill.findFirst.mockResolvedValue({
-      id: "sb",
-      supplierId: "s",
-      purchaseOrderId: "po",
-      status: "OPEN",
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       subtotal: "200",
       items: [{ productId: "p", quantity: "10", unitPrice: "10" }],
     });
@@ -1095,7 +1057,7 @@ describe("procurement", () => {
           updateMany: jest.fn(async () => ({})),
           update: jest.fn(async () => ({})),
         },
-        requestForQuotation: { update: jest.fn(async () => ({})) },
+        requestForQuotation: { findFirst: jest.fn(async () => ({ id: "rfq1", status: "SENT" })), update: jest.fn(async () => ({})) },
         purchaseContract: {
           findFirst: jest.fn(async () => contract("200", "50")),
           update: contractUpdate,

@@ -74,23 +74,15 @@ export function SupplierBillsClient() {
   const query = useSupplierBillsQuery();
   const mutation = useCreateSupplierBillMutation();
   const data = query.data;
-<<<<<<< HEAD
   const [draftLines, setLines] = useState<LineItemDraft[] | null>(null);
-=======
-  const [draftLines, setLines] = useState<LineItemDraft[]>([]);
-  const lines = draftLines.length ? draftLines : data?.products?.length ? productLines(data.products) : [];
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   const [showCreate, setShowCreate] = useState(false);
   const [filter, setFilter] = useState<BillFilter>("ALL");
 
   const bills = data?.bills ?? [];
 
-<<<<<<< HEAD
   const lines = draftLines ?? (data?.products?.length ? productLines(data.products) : []);
   const resetLines = () => setLines(null);
 
-=======
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   const stats = useMemo(() => {
     let openCount = 0;
     let openBalance = 0;

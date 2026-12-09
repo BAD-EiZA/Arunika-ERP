@@ -19,6 +19,7 @@ it.each([false, true])("releases only actual warehouse reservations before prote
     : [{ id: "r1", warehouseId: "w", productId: "p", quantity: "5" }];
   reservations.push({ id: "other", warehouseId: "other", productId: "p", quantity: "5" });
   const tx = {
+    $queryRaw: jest.fn(),
     deliveryOrder: { findUnique: jest.fn(async () => null), create: jest.fn(async () => ({ id: "d", number: "DO/1", items: [{ productId: "p", quantityDelivered: "2" }] })) },
     salesOrder: { findFirst: jest.fn(async () => ({ id: "so", status: "APPROVED", customerId: "cu", company: { allowNegativeStock: false }, items: [{ id: "i", productId: "p", quantity: "5", quantityDelivered: "0" }], reservations })), update: jest.fn() },
     salesOrderItem: { update: jest.fn(), findMany: jest.fn(async () => [{ quantity: "5", quantityDelivered: "2" }]) },
@@ -46,6 +47,7 @@ it("full-reservation delivery succeeds when onHand equals reserved (regression: 
   // BEFORE the outbound movement, so nextOnHand < reserved must not trip.
   const soReservations = [{ id: "r1", warehouseId: "w", productId: "p", quantity: "10" }];
   const tx = {
+    $queryRaw: jest.fn(),
     deliveryOrder: { findUnique: jest.fn(async () => null), create: jest.fn(async () => ({ id: "d", number: "DO/1", items: [{ productId: "p", quantityDelivered: "10" }] })) },
     salesOrder: { findFirst: jest.fn(async () => ({ id: "so", status: "APPROVED", customerId: "cu", company: { allowNegativeStock: false }, items: [{ id: "i", productId: "p", quantity: "10", quantityDelivered: "0" }], reservations: soReservations })), update: jest.fn() },
     salesOrderItem: { update: jest.fn(), findMany: jest.fn(async () => [{ quantity: "10", quantityDelivered: "10" }]) },
@@ -71,6 +73,7 @@ it("full-reservation delivery succeeds when onHand equals reserved (regression: 
 
 it("delivery COGS is rounded to 2dp at source (4dp averageCost)", async () => {
   const tx = {
+    $queryRaw: jest.fn(),
     deliveryOrder: { findUnique: jest.fn(async () => null), create: jest.fn(async () => ({ id: "d", number: "DO/1", items: [{ productId: "p", quantityDelivered: "3" }] })) },
     salesOrder: { findFirst: jest.fn(async () => ({ id: "so", status: "APPROVED", customerId: "cu", company: { allowNegativeStock: false }, items: [{ id: "i", productId: "p", quantity: "3", quantityDelivered: "0" }], reservations: [] })), update: jest.fn() },
     salesOrderItem: { update: jest.fn(), findMany: jest.fn(async () => [{ quantity: "3", quantityDelivered: "3" }]) },
@@ -78,7 +81,7 @@ it("delivery COGS is rounded to 2dp at source (4dp averageCost)", async () => {
     stockReservation: { update: jest.fn() },
   };
   db.$transaction.mockImplementationOnce((fn: (client: typeof tx) => unknown) => fn(tx));
-  jest.mocked(postStockMovement).mockImplementation(async () => ({}) as Awaited<ReturnType<typeof postStockMovement>>);
+  jest.mocked(postStockMovement).mockImplementation(async () => ({ totalCost: "0.3702" }) as Awaited<ReturnType<typeof postStockMovement>>);
   await expect(postDeliveryOrder({ companyId: "c", userId: "u", salesOrderId: "so", warehouseId: "w", items: [{ productId: "p", quantityDelivered: 3 }] })).resolves.toMatchObject({ id: "d" });
   expect(jest.mocked(postFromRule).mock.calls.at(-1)?.[1].amount).toBe("0.37");
 });

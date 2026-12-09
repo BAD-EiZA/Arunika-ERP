@@ -34,7 +34,8 @@ export function Omnibox({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      // Ctrl/Cmd+K and "/" belong to the menu palette; data search uses Ctrl/Cmd+Shift+F.
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setOpen(true);
         inputRef.current?.focus();
@@ -76,7 +77,7 @@ export function Omnibox({
           data-testid="omnibox-input"
           aria-label="Pencarian global"
           className="w-40 rounded-md border border-border/80 bg-surface px-3 py-1.5 text-sm outline-none transition-[width] focus:w-64 md:w-56"
-          placeholder="Cari… (Ctrl/Cmd+K)"
+          placeholder="Cari data… (Ctrl+Shift+F)"
           value={q}
           onChange={(e) => {
             setQ(e.target.value);

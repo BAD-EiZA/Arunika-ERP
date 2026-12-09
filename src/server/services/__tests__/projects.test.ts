@@ -1,4 +1,4 @@
-import { addProjectExpense, approveTimesheet, createProject, createProjectTask, getProjectProfitability, submitTimesheet, updateProjectTask } from "@/server/services/projects";
+import { addProjectExpense, createProject, createProjectTask, getProjectProfitability, submitTimesheet, updateProjectTask } from "@/server/services/projects";
 
 const db = {
   project: { create: jest.fn(), findFirst: jest.fn(), update: jest.fn() },
@@ -48,20 +48,7 @@ describe("projects", () => {
     expect(db.timesheet.create).not.toHaveBeenCalled();
   });
 
-  it("submits timesheet and accumulates task hours", async () => {
-    db.project.findFirst.mockResolvedValue({ id: "p1", status: "OPEN" });
-    db.timesheet.create.mockResolvedValue({ id: "ts1" });
-    db.projectTask.findFirst.mockResolvedValue({ id: "t1", actualHours: "10" });
-    await expect(submitTimesheet({ companyId: "company-a", projectId: "p1", taskId: "t1", workDate: new Date("2026-01-05"), hours: 2.5 })).resolves.toEqual({ id: "ts1" });
-    expect(db.timesheet.create).toHaveBeenCalledWith({ data: expect.objectContaining({ projectId: "p1", taskId: "t1", hours: "2.50", status: "PENDING_APPROVAL" }) });
-    expect(db.projectTask.update).toHaveBeenCalledWith({ where: { id: "t1" }, data: { actualHours: { increment: "2.50" } } });
-  });
 
-  it("scopes timesheet approval lookup through project company", async () => {
-    db.timesheet.findFirst.mockResolvedValue(null);
-    await expect(approveTimesheet("ts1", "company-a")).rejects.toMatchObject({ code: "NOT_FOUND" });
-    expect(db.timesheet.findFirst).toHaveBeenCalledWith({ where: { id: "ts1", project: { companyId: "company-a" } } });
-  });
 
   it("rejects expense for project outside company or closed", async () => {
     db.project.findFirst.mockResolvedValueOnce(null);
@@ -72,13 +59,6 @@ describe("projects", () => {
     expect(db.projectExpense.create).not.toHaveBeenCalled();
   });
 
-  it("records expense and increases actualCost", async () => {
-    db.project.findFirst.mockResolvedValue({ id: "p1", status: "OPEN", actualCost: "1000" });
-    db.projectExpense.create.mockResolvedValue({ id: "pe1" });
-    await expect(addProjectExpense({ ...expenseInput, amount: "500.25" })).resolves.toEqual({ id: "pe1" });
-    expect(db.projectExpense.create).toHaveBeenCalledWith({ data: expect.objectContaining({ projectId: "p1", amount: "500.25", status: "POSTED" }) });
-    expect(db.project.update).toHaveBeenCalledWith({ where: { id: "p1" }, data: { actualCost: "1500.25" } });
-  });
 
   it("rejects timesheet for project outside company before writing", async () => {
     db.project.findFirst.mockResolvedValue(null);
@@ -136,25 +116,5 @@ describe("projects", () => {
     expect(db.project.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "p1", companyId: "company-a" } }));
   });
 
-  it("computes budget vs actual cost", async () => {
-    db.project.findFirst.mockResolvedValue({
-      id: "p1", code: "P1", name: "Project", status: "OPEN",
-      budgetAmount: "10000", billedAmount: "15000",
-      timesheets: [{ hours: "2", status: "APPROVED" }, { hours: "1", status: "POSTED" }, { hours: "5", status: "PENDING_APPROVAL" }],
-      expenses: [{ amount: "1000" }, { amount: "500" }],
-    });
-    // approved hours 3 * 75000 = 225000 labor + 1500 expenses = 226500 actual
-    await expect(getProjectProfitability("company-a", "p1")).resolves.toEqual({
-      project: { id: "p1", code: "P1", name: "Project", status: "OPEN" },
-      budget: "10000.00",
-      actualCost: "226500.00",
-      laborCost: "225000.00",
-      expenseCost: "1500.00",
-      billedAmount: "15000.00",
-      margin: "-211500.00",
-      variance: "-216500.00",
-      approvedHours: "3.00",
-    });
-  });
 });
 

@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 import { postDraftJournal, postFiscalYearClosingJournal, postFromRule, postJournal, reverseJournal, saveDraftJournal } from "@/server/services/accounting";
 
 const mockTransaction = jest.fn();
@@ -139,41 +138,37 @@ describe("accounting", () => {
       ],
     });
     expect(r).toBe(existing);
-=======
-import { postFromRule, postJournal, postDraftJournal, saveDraftJournal } from "@/server/services/accounting";
-
-jest.mock("@/lib/document-number", () => ({ nextDocumentNumber: jest.fn(async () => "JE/1") }));
-const db = { $transaction: jest.fn() };
-jest.mock("@/lib/db", () => ({ prisma: { $transaction: (...args: unknown[]) => db.$transaction(...args) } }));
-const journalInput = {
-  companyId: "c", sourceModule: "m", sourceDocType: "t", sourceDocId: "1",
-  description: "test", idempotencyKey: "key",
-  lines: [{ accountCode: "1100", debit: 10 }, { accountCode: "2100", credit: 10 }],
-};
-const ruleInput = { companyId: "c", sourceEvent: "generic", sourceDocType: "t", sourceDocId: "1", description: "test", amount: 10, idempotencyKey: "rule" };
-function makeTx() {
-  return {
-    journal: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn(), create: jest.fn().mockResolvedValue({ id: "j" }), update: jest.fn() },
-    journalLine: { deleteMany: jest.fn() },
-    fiscalPeriod: { findFirst: jest.fn().mockResolvedValue({ id: "p", status: "OPEN", fiscalYear: { isClosed: false } }) },
-    account: { findMany: jest.fn().mockResolvedValue(["1100", "2100", "1120", "4100", "2120", "2110", "1140", "1130", "5100"].map(code => ({ id: code, code, isActive: true, isPosting: true }))) },
-    postingRule: { findFirst: jest.fn().mockResolvedValue({ versions: [{ config: { lines: [{ side: "DEBIT", accountCode: "1100" }, { side: "CREDIT", accountCode: "2100" }] } }] }) },
-  };
-}
-
-describe("accounting fail-closed posting", () => {
-  beforeEach(() => jest.clearAllMocks());
-  it.each([null, { versions: [] }])("rejects absent effective rule %p", async rule => {
-    const tx = makeTx(); tx.postingRule.findFirst.mockResolvedValue(rule);
-    await expect(postFromRule(tx as never, ruleInput)).rejects.toThrow("Posting rule");
-    expect(tx.journal.create).not.toHaveBeenCalled();
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   });
-  it.each(["generic", "sales_invoice.issue", "supplier_bill.open", "credit_note.issue", "debit_note.issue", "delivery_order.post"])("propagates journal failure for %s", async sourceEvent => {
-    const tx = makeTx(); tx.journal.create.mockRejectedValue(new Error("journal failed"));
-    await expect(postFromRule(tx as never, { ...ruleInput, sourceEvent })).rejects.toThrow("journal failed");
+
+  it("validates min lines and balance", async () => {
+    const tx = makeTx();
+    await expect(
+      postJournal(tx as never, {
+        companyId: "c1",
+        sourceModule: "m",
+        sourceDocType: "t",
+        sourceDocId: "1",
+        description: "d",
+        idempotencyKey: "k1",
+        lines: [{ accountCode: "1100", debit: 10 }],
+      }),
+    ).rejects.toThrow("Jurnal minimal 2 baris");
+
+    await expect(
+      postJournal(tx as never, {
+        companyId: "c1",
+        sourceModule: "m",
+        sourceDocType: "t",
+        sourceDocId: "1",
+        description: "d",
+        idempotencyKey: "k2",
+        lines: [
+          { accountCode: "1100", debit: 10 },
+          { accountCode: "2100", credit: 5 },
+        ],
+      }),
+    ).rejects.toThrow("Jurnal tidak seimbang");
   });
-<<<<<<< HEAD
 
   it("rejects closed period and missing account", async () => {
     const txClosed = makeTx({ periodStatus: "CLOSED" });
@@ -228,13 +223,9 @@ describe("accounting fail-closed posting", () => {
       ],
     });
     expect(r.id).toBe("j1");
-=======
-  it("creates a balanced journal", async () => {
-    const tx = makeTx(); await postJournal(tx as never, journalInput);
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     expect(tx.journal.create).toHaveBeenCalled();
+    expect(tx.journal.findUnique).not.toHaveBeenCalled();
   });
-<<<<<<< HEAD
 
   it("rejects posting without a fiscal period before creating a journal", async () => {
     const tx = makeTx({ periodStatus: null });
@@ -247,18 +238,22 @@ describe("accounting fail-closed posting", () => {
   });
 
   it("postJournal default postingDate and credit-only filter", async () => {
-=======
-  it("rejects posted journal without a fiscal period", async () => {
-    const tx = makeTx(); tx.fiscalPeriod.findFirst.mockResolvedValue(null);
-    await expect(postJournal(tx as never, journalInput)).rejects.toThrow("Periode akuntansi tidak ditemukan");
-    expect(tx.journal.create).not.toHaveBeenCalled();
-  });
-  it.each([[-1, 11], [10, 10], [0, 0]])("rejects invalid debit/credit line %s %s", async (debit, credit) => {
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const tx = makeTx();
-    await expect(postJournal(tx as never, { ...journalInput, lines: [{ accountCode: "1100", debit, credit }, { accountCode: "2100", debit: credit, credit: debit }] })).rejects.toThrow("Baris jurnal");
+    await postJournal(tx as never, {
+      companyId: "c1",
+      sourceModule: "m",
+      sourceDocType: "t",
+      sourceDocId: "1",
+      description: "d",
+      idempotencyKey: "k-default-date",
+      lines: [
+        { accountCode: "1100", debit: 5 },
+        { accountCode: "2100", credit: 5 },
+        { accountCode: "1100" },
+      ],
+    });
+    expect(tx.journal.create).toHaveBeenCalled();
   });
-<<<<<<< HEAD
 
   it.each([null, { versions: [] }])("rejects missing rule or version: %p", async (rule) => {
     const tx = makeTx({ rule });
@@ -267,23 +262,35 @@ describe("accounting fail-closed posting", () => {
       description: "d", amount: 100, idempotencyKey: "k",
     })).rejects.toThrow("Aturan posting x tidak ditemukan");
     expect(tx.journal.create).not.toHaveBeenCalled();
-=======
-  it("rejects inactive accounts", async () => {
-    const tx = makeTx(); tx.account.findMany.mockResolvedValue([{ id: "1100", code: "1100", isActive: false }, { id: "2100", code: "2100", isActive: true }]);
-    await expect(postJournal(tx as never, journalInput)).rejects.toThrow("tidak aktif");
   });
-  it("rejects closed fiscal year", async () => {
-    const tx = makeTx(); tx.fiscalPeriod.findFirst.mockResolvedValue({ id: "p", status: "OPEN", fiscalYear: { isClosed: true } });
-    await expect(postJournal(tx as never, journalInput)).rejects.toThrow("tahun fiskal");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+
+  it("postFromRule sales invoice with tax", async () => {
+    const tx = makeTx({
+      rule: {
+        versions: [
+          {
+            config: {
+              lines: [
+                { side: "DEBIT", accountCode: "1120" },
+                { side: "CREDIT", accountCode: "4100" },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    const r = await postFromRule(tx as never, {
+      companyId: "c1",
+      sourceEvent: "sales_invoice.issue",
+      sourceDocType: "SalesInvoice",
+      sourceDocId: "1",
+      description: "inv",
+      amount: 100,
+      taxAmount: 11,
+      idempotencyKey: "k-inv",
+    });
+    expect(r).not.toBeNull();
   });
-  it("rejects invalid stored draft before posting", async () => {
-    const tx = makeTx(); tx.journal.findFirst.mockResolvedValue({ id: "draft", postingDate: new Date(), lines: [{ accountId: "1100", debit: 10, credit: 0 }, { accountId: "2100", debit: 0, credit: 5 }] });
-    db.$transaction.mockImplementation(async fn => fn(tx));
-    await expect(postDraftJournal({ companyId: "c", userId: "u", journalId: "draft" })).rejects.toThrow("Jurnal tidak seimbang");
-    expect(tx.journal.update).not.toHaveBeenCalled();
-  });
-<<<<<<< HEAD
 
   it("postFromRule propagates sales invoice posting errors", async () => {
     const tx = makeTx({
@@ -302,21 +309,26 @@ describe("accounting fail-closed posting", () => {
       taxAmount: 0,
       idempotencyKey: "k-inv2",
     })).rejects.toThrow("Akun 1120 tidak ditemukan");
-=======
-  it("rejects invalid draft edit before deleting lines", async () => {
-    const tx = makeTx(); tx.journal.findFirst.mockResolvedValue({ id: "draft", postingDate: new Date(), exchangeRate: 1 });
-    db.$transaction.mockImplementation(async fn => fn(tx));
-    await expect(saveDraftJournal({ companyId: "c", userId: "u", journalId: "draft", description: "edit", lines: [{ accountCode: "1100", debit: 10 }, { accountCode: "2100", credit: 5 }] })).rejects.toThrow("Jurnal tidak seimbang");
-    expect(tx.journalLine.deleteMany).not.toHaveBeenCalled();
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   });
-  it("rejects stored draft with inactive accounts", async () => {
-    const tx = makeTx(); tx.journal.findFirst.mockResolvedValue({ id: "draft", postingDate: new Date(), exchangeRate: 1, lines: [{ accountId: "1100", debit: 10 }, { accountId: "2100", credit: 10 }] });
-    tx.account.findMany.mockResolvedValue([]);
-    db.$transaction.mockImplementation(async fn => fn(tx));
-    await expect(postDraftJournal({ companyId: "c", userId: "u", journalId: "draft" })).rejects.toThrow("Akun");
+
+  it("postFromRule supplier bill with tax", async () => {
+    const tx = makeTx({
+      rule: {
+        versions: [{ config: { lines: [] } }],
+      },
+    });
+    const r = await postFromRule(tx as never, {
+      companyId: "c1",
+      sourceEvent: "supplier_bill.open",
+      sourceDocType: "SupplierBill",
+      sourceDocId: "1",
+      description: "bill",
+      amount: 100,
+      taxAmount: 11,
+      idempotencyKey: "k-bill",
+    });
+    expect(r).not.toBeNull();
   });
-<<<<<<< HEAD
 
   it("postFromRule propagates supplier bill posting errors", async () => {
     const tx = makeTx({
@@ -437,6 +449,19 @@ describe("accounting fail-closed posting", () => {
     expect(tx.journal.update).not.toHaveBeenCalled();
   });
 
+  it("postDraftJournal rejects a stored draft whose accounts are no longer active", async () => {
+    const tx = draftTx();
+    tx.journal.findFirst.mockResolvedValue({
+      id: "j1", status: "DRAFT", postingDate: new Date("2026-07-01"), exchangeRate: "1",
+      lines: [{ accountId: "a1", debit: "10", credit: "0" }, { accountId: "a2", debit: "0", credit: "10" }],
+    });
+    tx.account.findMany.mockResolvedValueOnce([{ id: "a1", code: "1100" }]);
+    await expect(postDraftJournal({ companyId: "c1", userId: "u1", journalId: "j1" })).rejects.toThrow(
+      "Akun jurnal tidak ditemukan / tidak aktif",
+    );
+    expect(tx.journal.update).not.toHaveBeenCalled();
+  });
+
   it("postFiscalYearClosingJournal may post into the closing period only for its own year", async () => {
     const tx = makeTx({ periodStatus: "CLOSED" });
     await postFiscalYearClosingJournal(tx as never, {
@@ -530,23 +555,5 @@ describe("accounting fail-closed posting", () => {
         idempotencyKey: "k-gr2",
       }),
     ).rejects.toThrow("Akun 2110 tidak ditemukan");
-=======
-  it("rejects invalid draft edit exchange rate", async () => {
-    const tx = makeTx(); tx.journal.findFirst.mockResolvedValue({ id: "draft", postingDate: new Date(), exchangeRate: 1 });
-    db.$transaction.mockImplementation(async fn => fn(tx));
-    await expect(saveDraftJournal({ companyId: "c", userId: "u", journalId: "draft", description: "edit", lines: journalInput.lines, exchangeRate: -1 })).rejects.toThrow("Kurs");
-    expect(tx.journalLine.deleteMany).not.toHaveBeenCalled();
-  });
-  it("reuses an existing journal", async () => {
-    const tx = makeTx(); tx.journal.findUnique.mockResolvedValue({ id: "old" });
-    await expect(postJournal(tx as never, journalInput)).resolves.toEqual({ id: "old" });
-    expect(tx.journal.create).not.toHaveBeenCalled();
-  });
-  it.each([
-    [{ accountCode: "1100", debit: 10 }],
-    [{ accountCode: "1100", debit: 10 }, { accountCode: "2100", credit: 9 }],
-  ])("rejects invalid totals %p", async (...lines) => {
-    await expect(postJournal(makeTx() as never, { ...journalInput, lines: lines as typeof journalInput.lines })).rejects.toThrow();
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   });
 });

@@ -1,8 +1,4 @@
 import { prisma } from "@/lib/db";
-<<<<<<< HEAD
-=======
-
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import type { Prisma } from "@/generated/prisma/client";
 import { conflict, validationError } from "@/lib/errors";
 import { PERMISSIONS, PERMISSION_META, ROLE_PERMISSIONS, SYSTEM_ROLES } from "@/lib/permissions";
@@ -12,13 +8,9 @@ function slugify(input: string) {
   return input.toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, 12);
 }
 
-<<<<<<< HEAD
-export async function ensureGlobalPermissions(db: Prisma.TransactionClient = prisma) {
-=======
 type Db = Prisma.TransactionClient;
 
 export async function ensureGlobalPermissions(db: Db = prisma) {
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   for (const code of PERMISSIONS) {
     const meta = PERMISSION_META[code];
     await db.permission.upsert({
@@ -36,11 +28,7 @@ export async function ensureGlobalPermissions(db: Db = prisma) {
   }
 }
 
-<<<<<<< HEAD
-export async function seedCompanyRoles(companyId: string, db: Prisma.TransactionClient = prisma) {
-=======
 export async function seedCompanyRoles(companyId: string, db: Db = prisma) {
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   const allPermissions = await db.permission.findMany();
   const byCode = new Map(allPermissions.map((p) => [p.code, p.id]));
 
@@ -75,11 +63,7 @@ export async function seedCompanyRoles(companyId: string, db: Db = prisma) {
   }
 }
 
-<<<<<<< HEAD
-export async function seedDefaultCoa(companyId: string, db: Prisma.TransactionClient = prisma) {
-=======
 export async function seedDefaultCoa(companyId: string, db: Db = prisma) {
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   const accounts = [
     { code: "1100", name: "Kas", type: "ASSET" as const, normalBalance: "DEBIT" },
     { code: "1110", name: "Bank", type: "ASSET" as const, normalBalance: "DEBIT" },
@@ -108,11 +92,7 @@ export async function seedDefaultCoa(companyId: string, db: Db = prisma) {
   }
 }
 
-<<<<<<< HEAD
-export async function seedDefaultTaxCodes(companyId: string, db: Prisma.TransactionClient = prisma) {
-=======
 export async function seedDefaultTaxCodes(companyId: string, db: Db = prisma) {
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   const from = new Date("2026-01-01T00:00:00.000Z");
   const codes = [
     {
@@ -157,11 +137,7 @@ export async function seedDefaultTaxCodes(companyId: string, db: Db = prisma) {
   }
 }
 
-<<<<<<< HEAD
-export async function seedPostingRules(companyId: string, db: Prisma.TransactionClient = prisma) {
-=======
 export async function seedPostingRules(companyId: string, db: Db = prisma) {
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   const rules = [
     {
       code: "GR_POST",
@@ -324,14 +300,8 @@ export async function onboardCompany(input: OnboardInput) {
 
   const code = (input.code || slugify(name) || "CO").slice(0, 12);
   const exists = await prisma.company.findUnique({ where: { code } });
-<<<<<<< HEAD
-  if (exists) {
-    code = `${code}${Date.now().toString().slice(-4)}`.slice(0, 12);
-  }
-=======
   // ponytail: duplicates conflict; never suffix a retry into another company or claim an existing owner.
   if (exists) throw conflict("Kode perusahaan sudah digunakan");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
   const result = await prisma.$transaction(async (tx) => {
     await ensureGlobalPermissions(tx);
@@ -421,7 +391,6 @@ export async function onboardCompany(input: OnboardInput) {
       },
     });
 
-<<<<<<< HEAD
     await seedCompanyRoles(company.id, tx);
     await seedDefaultCoa(company.id, tx);
     await seedDefaultTaxCodes(company.id, tx);
@@ -456,42 +425,7 @@ export async function onboardCompany(input: OnboardInput) {
     });
 
     return { company, branch, warehouse };
-  });
-=======
-  await seedCompanyRoles(company.id, tx);
-  await seedDefaultCoa(company.id, tx);
-  await seedDefaultTaxCodes(company.id, tx);
-  await seedPostingRules(company.id, tx);
-
-  const ownerRole = await tx.role.findFirst({
-    where: { companyId: company.id, code: "OWNER" },
-  });
-  if (!ownerRole) throw conflict("Role OWNER gagal dibuat");
-
-  await tx.membership.create({
-    data: {
-      companyId: company.id,
-      userId: input.userId,
-      roleId: ownerRole.id,
-      status: "ACTIVE",
-      branchAccess: { create: [{ branchId: branch.id }] },
-      warehouseAccess: { create: [{ warehouseId: warehouse.id }] },
-    },
-  });
-
-  await tx.auditLog.create({ data: {
-    companyId: company.id,
-    userId: input.userId,
-    action: "company.create",
-    entityType: "Company",
-    entityId: company.id,
-    entityNumber: company.code,
-    afterData: { name: company.name, code: company.code },
-  } });
-
-    return { company, branch, warehouse };
   }, { timeout: 30000 });
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
   await setActiveCompanyId(result.company.id);
   return result;

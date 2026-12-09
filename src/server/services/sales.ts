@@ -260,11 +260,8 @@ export async function postDeliveryOrder(input: {
 }) {
   return prisma.$transaction(async (tx) => {
     const key = input.idempotencyKey ?? newIdempotencyKey("do");
-<<<<<<< HEAD
-    await tx.$queryRaw`SELECT id FROM "SalesOrder" WHERE id = ${input.salesOrderId} AND "companyId" = ${input.companyId} FOR NO KEY UPDATE`;
-=======
     const requestHash = createHash("sha256").update(JSON.stringify({ salesOrderId: input.salesOrderId, warehouseId: input.warehouseId, notes: input.notes ?? null, items: input.items.map(i => ({ productId: i.productId, quantityDelivered: qty(i.quantityDelivered).toString() })) })).digest("hex");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+    await tx.$queryRaw`SELECT id FROM "SalesOrder" WHERE id = ${input.salesOrderId} AND "companyId" = ${input.companyId} FOR NO KEY UPDATE`;
     const existing = await tx.deliveryOrder.findUnique({
       where: {
         companyId_idempotencyKey: { companyId: input.companyId, idempotencyKey: key },
@@ -272,15 +269,7 @@ export async function postDeliveryOrder(input: {
       include: { items: true },
     });
     if (existing) {
-<<<<<<< HEAD
-      if (existing.salesOrderId !== input.salesOrderId || existing.warehouseId !== input.warehouseId ||
-        existing.items.length !== input.items.length || !input.items.every((item) => existing.items.some((line) =>
-          line.productId === item.productId && qty(line.quantityDelivered).eq(qty(item.quantityDelivered).toDecimalPlaces(4))))) {
-        throw conflict("Kunci pengiriman sudah digunakan");
-      }
-=======
       if (existing.requestHash !== requestHash) throw conflict("Idempotensi: payload berbeda untuk key yang sama");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       return existing;
     }
 
@@ -293,15 +282,8 @@ export async function postDeliveryOrder(input: {
       throw conflict("SO belum siap dikirim");
     }
 
-<<<<<<< HEAD
-    if (!input.items.length) throw validationError("Minimal 1 item pengiriman");
-    if (new Set(input.items.map((item) => item.productId)).size !== input.items.length) {
-      throw validationError("Produk delivery duplikat");
-    }
-=======
     if (!input.items.length) throw validationError("Minimal 1 item");
     if (new Set(input.items.map((i) => i.productId)).size !== input.items.length || new Set(so.items.map((i) => i.productId)).size !== so.items.length) throw validationError("Produk duplikat");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const number = await nextDocumentNumber(tx, input.companyId, "DO");
     const doItems = input.items.map((item) => {
       const soItem = so.items.find((i) => i.productId === item.productId);
@@ -335,42 +317,7 @@ export async function postDeliveryOrder(input: {
       include: { items: true },
     });
 
-    const releaseRemaining = new Map(delivery.items.map((item) =>
-      [item.productId, qty(item.quantityDelivered)],
-    ));
-    for (const reservation of so.reservations) {
-      if (reservation.warehouseId !== input.warehouseId) continue;
-      const deliveredItem = delivery.items.find(
-        (i) => i.productId === reservation.productId,
-      );
-      if (!deliveredItem) continue;
-      const cap = releaseRemaining.get(reservation.productId) ?? qty(0);
-      const released = qty(reservation.quantity).lt(cap)
-        ? qty(reservation.quantity) : cap;
-      releaseRemaining.set(reservation.productId, cap.minus(released));
-      if (released.lte(0)) continue;
-      await adjustReservation(tx, {
-        companyId: input.companyId,
-        warehouseId: reservation.warehouseId,
-        productId: reservation.productId,
-        delta: released.neg().toString(),
-      });
-      const left = qty(reservation.quantity).minus(released);
-      if (left.lte(0)) {
-        await tx.stockReservation.update({
-          where: { id: reservation.id },
-          data: { isActive: false, releasedAt: new Date(), quantity: "0" },
-        });
-      } else {
-        await tx.stockReservation.update({
-          where: { id: reservation.id },
-          data: { quantity: toPrismaDecimal(left) },
-        });
-      }
-    }
-
     let cogsTotal = money(0);
-<<<<<<< HEAD
     for (const item of [...delivery.items].sort((a, b) => a.productId.localeCompare(b.productId))) {
       const delivered = qty(item.quantityDelivered);
       const soItem = so.items.find((i) => i.productId === item.productId)!;
@@ -394,19 +341,6 @@ export async function postDeliveryOrder(input: {
             : { quantity: toPrismaDecimal(left) },
         });
       }
-=======
-    for (const item of delivery.items) {
-      const balance = await tx.stockBalance.findUnique({
-        where: {
-          warehouseId_productId: {
-            warehouseId: input.warehouseId,
-            productId: item.productId,
-          },
-        },
-      });
-      const unitCost = money(balance?.averageCost ?? 0);
-      cogsTotal = cogsTotal.plus(unitCost.mul(qty(item.quantityDelivered)).toDecimalPlaces(2));
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 
       const movement = await postStockMovement(tx, {
         companyId: input.companyId,
@@ -421,22 +355,12 @@ export async function postDeliveryOrder(input: {
         idempotencyKey: `do:${delivery.id}:${item.id}`,
         allowNegative: so.company.allowNegativeStock,
       });
-      cogsTotal = cogsTotal.plus(money(movement.totalCost));
+      cogsTotal = cogsTotal.plus(money(movement.totalCost).toDecimalPlaces(2));
 
       await tx.salesOrderItem.update({
         where: { id: soItem.id },
-<<<<<<< HEAD
         data: { quantityDelivered: { increment: toPrismaDecimal(delivered) } },
       });
-=======
-        data: {
-          quantityDelivered: toPrismaDecimal(
-            qty(soItem.quantityDelivered).plus(qty(item.quantityDelivered)),
-          ),
-        },
-      });
-
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     }
 
     const refreshed = await tx.salesOrderItem.findMany({
@@ -502,9 +426,6 @@ export async function issueInvoiceFromDelivery(input: {
   })).digest("hex") : undefined;
 
   return prisma.$transaction(async (tx) => {
-<<<<<<< HEAD
-    await tx.$queryRaw`SELECT id FROM "DeliveryOrder" WHERE id = ${input.deliveryOrderId} AND "companyId" = ${input.companyId} FOR NO KEY UPDATE`;
-=======
     if (input.idempotencyKey) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(["inv", input.companyId, input.idempotencyKey])}, 0))::text`;
       const existing = await tx.salesInvoice.findUnique({
@@ -523,7 +444,7 @@ export async function issueInvoiceFromDelivery(input: {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(["inv-delivery", input.companyId, input.deliveryOrderId])}, 0))::text`;
     }
     await tx.$queryRaw`SELECT id FROM "SalesOrder" WHERE "companyId" = ${input.companyId} AND id = (SELECT "salesOrderId" FROM "DeliveryOrder" WHERE id = ${input.deliveryOrderId} AND "companyId" = ${input.companyId}) FOR UPDATE`;
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+    await tx.$queryRaw`SELECT id FROM "DeliveryOrder" WHERE id = ${input.deliveryOrderId} AND "companyId" = ${input.companyId} FOR NO KEY UPDATE`;
     const delivery = await tx.deliveryOrder.findFirst({
       where: { id: input.deliveryOrderId, companyId: input.companyId },
       include: {
@@ -546,12 +467,8 @@ export async function issueInvoiceFromDelivery(input: {
       const soItem = delivery.salesOrder.items.find(
         (i) => i.productId === item.productId,
       );
-<<<<<<< HEAD
-=======
       if (!soItem) throw conflict("Produk tidak ada di SO");
       if (qty(soItem.quantityInvoiced).plus(qty(item.quantityDelivered)).gt(qty(soItem.quantityDelivered))) throw conflict("Invoice melebihi pengiriman");
-      const unitPrice = money(soItem.unitPrice);
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       const quantity = qty(item.quantityDelivered);
       const discount = money(soItem?.discountAmount ?? 0);
       const unitPrice = money(soItem?.unitPrice ?? 0).minus(
@@ -697,19 +614,12 @@ export async function postCustomerPayment(input: {
   idempotencyKey?: string;
   allocations: Array<{ invoiceId: string; amount: number | string }>;
 }) {
-<<<<<<< HEAD
   const amount = money(input.amount).toDecimalPlaces(2);
   if (!amount.isFinite() || amount.lte(0)) throw validationError("Jumlah pembayaran harus > 0");
   const allocations = input.allocations.map((a) => ({ ...a, amount: money(a.amount).toDecimalPlaces(2) }));
   if (allocations.some((a) => !a.amount.isFinite() || a.amount.lte(0))) throw validationError("Alokasi pembayaran harus > 0");
+  if (new Set(allocations.map((a) => a.invoiceId)).size !== allocations.length) throw validationError("Alokasi duplikat");
   const allocTotal = sumMoney(allocations.map((a) => a.amount));
-=======
-  const amount = money(input.amount);
-  if (amount.lte(0)) throw validationError("Jumlah pembayaran harus > 0");
-  if (input.allocations.some((a) => money(a.amount).lte(0))) throw validationError("Alokasi harus > 0");
-  if (new Set(input.allocations.map((a) => a.invoiceId)).size !== input.allocations.length) throw validationError("Alokasi duplikat");
-  const allocTotal = sumMoney(input.allocations.map((a) => a.amount));
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   if (!allocTotal.equals(amount)) {
     throw validationError("Total alokasi harus sama dengan jumlah pembayaran");
   }
@@ -722,11 +632,6 @@ export async function postCustomerPayment(input: {
   })).digest("hex") : undefined;
 
   return prisma.$transaction(async (tx) => {
-<<<<<<< HEAD
-    // Match credit notes' invoice lock. Acquire all rows before creating allocation FKs.
-    for (const invoiceId of [...new Set(allocations.map((a) => a.invoiceId))].sort()) {
-      await tx.$queryRaw`SELECT id FROM "SalesInvoice" WHERE id = ${invoiceId} AND "companyId" = ${input.companyId} FOR NO KEY UPDATE`;
-=======
     if (input.idempotencyKey) {
       await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify(["cp", input.companyId, input.idempotencyKey])}, 0))::text`;
       const existing = await tx.customerPayment.findUnique({
@@ -736,7 +641,10 @@ export async function postCustomerPayment(input: {
         if (existing.requestHash !== requestHash) throw conflict("Idempotensi: payload berbeda untuk key yang sama");
         return existing;
       }
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+    }
+    // Match credit notes' invoice lock. Acquire all rows before creating allocation FKs.
+    for (const invoiceId of [...new Set(allocations.map((a) => a.invoiceId))].sort()) {
+      await tx.$queryRaw`SELECT id FROM "SalesInvoice" WHERE id = ${invoiceId} AND "companyId" = ${input.companyId} FOR NO KEY UPDATE`;
     }
     const number = await nextDocumentNumber(tx, input.companyId, "CP");
     const payment = await tx.customerPayment.create({
@@ -766,14 +674,9 @@ export async function postCustomerPayment(input: {
         where: { id: a.invoiceId, companyId: input.companyId },
       });
       if (!invoice) throw notFound("Invoice tidak ditemukan");
-<<<<<<< HEAD
       if (invoice.customerId !== input.customerId || !["ISSUED", "OPEN", "PARTIALLY_PAID", "OVERDUE"].includes(invoice.status)) {
         throw conflict("Invoice tidak dapat menerima pembayaran");
       }
-=======
-      if (invoice.customerId !== input.customerId) throw conflict("Pelanggan invoice tidak sesuai");
-      if (!["ISSUED", "OPEN", "OVERDUE", "PARTIALLY_PAID"].includes(invoice.status)) throw conflict("Invoice tidak bisa dibayar");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
       const pay = money(a.amount);
       if (!pay.isFinite() || pay.lte(0)) throw validationError("Alokasi pembayaran harus > 0");
       if (pay.gt(money(invoice.balance))) {

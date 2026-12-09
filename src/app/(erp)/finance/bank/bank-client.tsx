@@ -363,14 +363,9 @@ export function BankClient() {
               )}
             </Card>
 
-<<<<<<< HEAD
+            <MutationError error={mutation.error} />
             <Card title={`Baris statement (${statementLines.length})`}>
               {statementLines.length === 0 ? (
-=======
-            <MutationError error={mutation.error} />
-            <Card title={`Baris statement (${linesPage.total})`}>
-              {linesPage.total === 0 ? (
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
                 <EmptyState
                   compact
                   icon={Wallet}

@@ -5,7 +5,7 @@ const db = { $transaction: jest.fn() };
 jest.mock("@/lib/db", () => ({ get prisma() { return db; } }));
 jest.mock("@/lib/audit", () => ({ writeAudit: jest.fn() }));
 jest.mock("@/lib/document-number", () => ({ nextDocumentNumber: jest.fn(async () => "PAY/1") }));
-jest.mock("../accounting", () => ({ postFromRule: jest.fn() }));
+jest.mock("../accounting", () => ({ postFromRule: jest.fn(async () => ({ id: "je" })) }));
 jest.mock("../notifications", () => ({ notifyUser: jest.fn() }));
 jest.mock("../inventory", () => ({ postStockMovement: jest.fn(), adjustReservation: jest.fn() }));
 
@@ -32,6 +32,7 @@ for (const kind of ["customer", "supplier"] as const) {
     const findUnique = jest.fn(async () => { events.push("lookup"); return stored; });
     const tx = {
       $queryRaw: jest.fn(async () => { events.push("lock"); return []; }),
+      supplier: { findFirst: jest.fn(async () => ({ id: "p" })) },
       [paymentModel]: { create, findUnique, findFirst: jest.fn(async () => stored) },
       [documentModel]: {
         findFirst: jest.fn(async () => ({ id: "d", [partner]: "p", status: "OPEN", balance: "100", amountPaid: "0" })),
@@ -77,7 +78,7 @@ for (const kind of ["customer", "supplier"] as const) {
       expect(stored).toMatchObject({ reference: input.reference });
       expect(stored?.idempotencyKey).toBeUndefined();
       expect(stored?.requestHash).toBeUndefined();
-      expect(tx.$queryRaw).not.toHaveBeenCalled();
+      expect(findUnique).not.toHaveBeenCalled();
     });
   });
 }

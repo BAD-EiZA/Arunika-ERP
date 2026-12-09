@@ -29,7 +29,10 @@ it("concurrent invoices for different deliveries serialize SO reads and preserve
     return { id: `d${reads.length}`, status: "POSTED", customerId: "p", salesOrderId: "so", items: [{ productId: "p", quantityDelivered: "1" }], salesOrder: { items: [{ id: "si", productId: "p", quantityDelivered: "2", quantityInvoiced: String(snapshot), unitPrice: "10" }], paymentTermDays: 30 } };
    } },
    salesInvoice: { findUnique: async () => null, findFirst: async () => null, create: async ({ data }: { data: { items: { create: unknown[] } } }) => ({ id: "i", ...data, items: data.items.create }) },
-   salesOrderItem: { update: async ({ data }: { data: { quantityInvoiced: string } }) => { invoiced = Number(data.quantityInvoiced); } },
+   salesOrderItem: { update: async ({ data }: { data: { quantityInvoiced: string | { increment: string } } }) => {
+    const q = data.quantityInvoiced;
+    invoiced = typeof q === "object" ? invoiced + Number(q.increment) : Number(q);
+   } },
   };
   try { return await fn(tx); } finally { release?.(); }
  });

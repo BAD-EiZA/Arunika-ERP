@@ -1,9 +1,5 @@
-<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
-import { requirePermission } from "@/lib/auth";
-=======
 import { assertRequestAccess, requireIdempotencyKey, requirePermission } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import {
@@ -18,11 +14,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   return withApiHandler(async () => {
-<<<<<<< HEAD
     const ctx = await requireView("finance/journals");
-=======
-    const ctx = await requirePermission("journal:view");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const url = new URL(req.url);
     const id = url.searchParams.get("id");
 

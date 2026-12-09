@@ -1,9 +1,5 @@
-<<<<<<< HEAD
 import { requireView } from "@/lib/api-view";
-import { requirePermission } from "@/lib/auth";
-=======
 import { assertRequestAccess, requirePermission } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { hasPermission } from "@/lib/permissions";
@@ -18,13 +14,9 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-<<<<<<< HEAD
     const ctx = await requireView("finance/recurring");
     const can = (permission: Parameters<typeof hasPermission>[1]) => hasPermission(ctx.permissions, permission);
     // Each template list and the customer picker (id/name/code only) needs its own grant.
-=======
-    const ctx = await requirePermission("journal:view");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [journals, invoices, customers] = await Promise.all([
       can("journal:view")
         ? prisma.recurringJournal.findMany({

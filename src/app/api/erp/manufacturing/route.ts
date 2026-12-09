@@ -1,10 +1,6 @@
-<<<<<<< HEAD
 import { validationError } from "@/lib/errors";
 import { requireView } from "@/lib/api-view";
-import { requirePermission } from "@/lib/auth";
-=======
-import { assertRequestAccess, requirePermission, requireTenant } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
+import { assertRequestAccess, requirePermission } from "@/lib/auth";
 import { withApiHandler } from "@/lib/api-route";
 import { prisma } from "@/lib/db";
 import { hasPermission } from "@/lib/permissions";
@@ -25,12 +21,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return withApiHandler(async () => {
-<<<<<<< HEAD
     const ctx = await requireView("manufacturing");
     const can = (permission: Parameters<typeof hasPermission>[1]) => hasPermission(ctx.permissions, permission);
-=======
-    const ctx = await requirePermission("production_order:view");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const [
       workCenters,
       boms,
@@ -39,7 +31,6 @@ export async function GET() {
       products,
       warehouses,
     ] = await Promise.all([
-<<<<<<< HEAD
       can("work_center:view")
         ? prisma.workCenter.findMany({
             where: { companyId: ctx.companyId },
@@ -70,7 +61,10 @@ export async function GET() {
         : [],
       can("production_order:view")
         ? prisma.productionOrder.findMany({
-            where: { companyId: ctx.companyId },
+            where: {
+              ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}),
+              companyId: ctx.companyId,
+            },
             include: {
               finishedProduct: { select: { id: true, sku: true, name: true } },
               materials: true,
@@ -86,43 +80,14 @@ export async function GET() {
         : [],
       can("warehouse:view")
         ? prisma.warehouse.findMany({
-            where: { companyId: ctx.companyId, isActive: true },
+            where: {
+              ...(ctx.warehouseIds.length ? { id: { in: ctx.warehouseIds } } : {}),
+              ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),
+              companyId: ctx.companyId,
+              isActive: true,
+            },
           })
         : [],
-=======
-      prisma.workCenter.findMany({
-        where: { companyId: ctx.companyId },
-        orderBy: { code: "asc" },
-      }),
-      prisma.billOfMaterials.findMany({
-        where: { companyId: ctx.companyId },
-        include: {
-          finishedProduct: true,
-          items: { include: { product: true } },
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.routing.findMany({
-        where: { companyId: ctx.companyId },
-        include: { steps: { include: { workCenter: true }, orderBy: { sequence: "asc" } } },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.productionOrder.findMany({
-        where: { ...(ctx.warehouseIds.length ? { warehouseId: { in: ctx.warehouseIds } } : {}),  companyId: ctx.companyId },
-        include: {
-          finishedProduct: true,
-          materials: true,
-          steps: true,
-        },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.product.findMany({
-        where: { companyId: ctx.companyId, isArchived: false },
-      }),
-      prisma.warehouse.findMany({
-        where: { ...(ctx.warehouseIds.length ? { id: { in: ctx.warehouseIds } } : {}), ...(ctx.branchIds.length ? { branchId: { in: ctx.branchIds } } : {}),  companyId: ctx.companyId, isActive: true },
-      }),
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     ]);
 
     return {

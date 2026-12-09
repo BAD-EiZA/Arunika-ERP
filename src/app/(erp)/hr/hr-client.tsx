@@ -69,16 +69,9 @@ export function HrClient() {
   const mutation = useHrMutation();
   const data = query.data as HrData | undefined;
   const [formMode, setFormMode] = useState<FormMode>("none");
-<<<<<<< HEAD
-      
-=======
-  const [sourceError,setSourceError]=useState("");
-  const [balance,setBalance]=useState("");
-  const employeesPage = useClientPage(data?.employees ?? [], 20);
-  const leavesPage = useClientPage(data?.leaves ?? [], 20);
-  const attendancePage = useClientPage(data?.attendance ?? [], 20);
+  const [sourceError, setSourceError] = useState("");
+  const [balance, setBalance] = useState("");
 
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   const stats = useMemo(() => {
     const employees = data?.employees ?? [];
     const active = employees.filter((e) => e.isActive).length;
@@ -230,16 +223,12 @@ export function HrClient() {
                     type="number"
                     defaultValue="0"
                   />
-<<<<<<< HEAD
+                  <Field label="Tanggal bergabung">
+                    <Input type="date" name="joinDate" required />
+                  </Field>
                   <AppSwitch name="isActive" defaultSelected>
                     Karyawan aktif
                   </AppSwitch>
-=======
-                  <Field label="Tanggal bergabung"><Input type="date" name="joinDate" required /></Field>
-                  <AppCheckbox name="isActive" defaultSelected>
-                    Aktif
-                  </AppCheckbox>
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
                   <div className="flex flex-wrap gap-2">
                     <Button type="submit" disabled={mutation.isPending}>
                       Simpan

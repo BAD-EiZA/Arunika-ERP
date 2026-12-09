@@ -103,7 +103,6 @@ export async function updateProjectTask(input: {
 export async function submitTimesheet(input: {
   companyId: string;
   projectId: string;
-  companyId: string;
   taskId?: string;
   employeeId?: string;
   workDate: Date;
@@ -117,15 +116,6 @@ export async function submitTimesheet(input: {
   if (!project) throw notFound("Project tidak ditemukan");
   if (project.status === "CLOSED") throw conflict("Project sudah ditutup");
 
-<<<<<<< HEAD
-  const task = input.taskId
-    ? await prisma.projectTask.findFirst({
-        where: { id: input.taskId, projectId: project.id },
-      })
-    : null;
-  if (input.taskId && !task) throw notFound("Task tidak ditemukan");
-  const ts = await prisma.timesheet.create({
-=======
   if (input.employeeId) {
     const employee = await prisma.employee.findFirst({
       where: { id: input.employeeId, companyId: input.companyId },
@@ -140,7 +130,6 @@ export async function submitTimesheet(input: {
   }
 
   return prisma.timesheet.create({
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     data: {
       companyId: input.companyId,
       projectId: input.projectId,
@@ -152,16 +141,6 @@ export async function submitTimesheet(input: {
       status: "PENDING_APPROVAL",
     },
   });
-<<<<<<< HEAD
-  if (task) {
-    await prisma.projectTask.update({
-      where: { id: task.id },
-      data: { actualHours: { increment: toPrismaMoney(money(input.hours)) } },
-    });
-  }
-  return ts;
-=======
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 }
 
 export async function approveTimesheet(id: string, companyId: string) {
@@ -204,12 +183,8 @@ export async function addProjectExpense(input: {
   if (project.status === "CLOSED") throw conflict("Project sudah ditutup");
 
   const amount = money(input.amount);
-<<<<<<< HEAD
-  if (amount.lte(0)) throw validationError("Nilai biaya harus > 0");
-=======
   if (!amount.isFinite() || amount.lte(0) || amount.decimalPlaces() > 2) throw validationError("Nilai biaya harus > 0 dan maksimal 2 desimal");
   if (!input.description?.trim()) throw validationError("Deskripsi biaya wajib");
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   const expense = await prisma.projectExpense.create({
     data: {
       projectId: input.projectId,

@@ -58,8 +58,13 @@ test("deactivated matching Kinde ID cannot authenticate", async () => {
   expect(await getSessionUser()).toBeNull();
 });
 
-test("new Kinde identity creates a new account when email is unclaimed", async () => {
+test("new Kinde identity creates a new account when email is unclaimed and verified", async () => {
   rows([]);
+  (getKindeServerSession as jest.Mock).mockReturnValue({
+    isAuthenticated: jest.fn().mockResolvedValue(true),
+    getUser: jest.fn().mockResolvedValue(identity),
+    getIdToken: jest.fn().mockResolvedValue({ sub: identity.id, email: identity.email, email_verified: true }),
+  });
   db.create.mockResolvedValue({ ...account, kindeUserId: identity.id });
   expect(await getSessionUser()).toMatchObject({ id: account.id, kindeUserId: identity.id });
   expect(db.create).toHaveBeenCalledWith({ data: expect.objectContaining({ email: identity.email, kindeUserId: identity.id }) });

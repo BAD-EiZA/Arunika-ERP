@@ -1,14 +1,8 @@
-<<<<<<< HEAD
-import { requirePermission } from "@/lib/auth";
+import { assertResourceAccess, requirePermission } from "@/lib/auth";
 import { jsonError } from "@/lib/api-route";
-import type { PermissionCode } from "@/lib/permissions";
-=======
-import { requirePermission, assertResourceAccess } from "@/lib/auth";
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
 import { prisma } from "@/lib/db";
 import { formatDateId } from "@/lib/dates";
 import { formatIdr } from "@/lib/money";
-import { AppError } from "@/lib/errors";
 import { buildSimplePdf } from "@/lib/pdf";
 
 export const dynamic = "force-dynamic";
@@ -19,28 +13,18 @@ export async function GET(
 ) {
   try {
     const { type, id } = await ctx.params;
-<<<<<<< HEAD
-    const viewPermissions: Record<string, PermissionCode> = {
-      invoice: "invoice:view",
-      po: "purchase_order:view",
-      so: "sales_order:view",
-      do: "delivery_order:view",
-    };
-    const permission = Object.hasOwn(viewPermissions, type) ? viewPermissions[type] : undefined;
-    if (!permission) return new Response("Unknown type", { status: 400 });
-    const tenant = await requirePermission(permission);
-=======
     const policies = {
       invoice: ["invoice:view", "salesInvoice"],
       po: ["purchase_order:view", "purchaseOrder"],
       so: ["sales_order:view", "salesOrder"],
       do: ["delivery_order:view", "deliveryOrder"],
     } as const;
-    const policy = policies[type as keyof typeof policies];
+    const policy = Object.hasOwn(policies, type)
+      ? policies[type as keyof typeof policies]
+      : undefined;
     if (!policy) return new Response("Unknown type", { status: 400 });
     const tenant = await requirePermission(policy[0]);
     await assertResourceAccess(tenant, policy[1], id);
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
     const company = await prisma.company.findUnique({
       where: { id: tenant.companyId },
     });
@@ -157,13 +141,6 @@ export async function GET(
       },
     });
   } catch (error) {
-<<<<<<< HEAD
     return jsonError(error);
-=======
-    return new Response(
-      error instanceof Error ? error.message : "PDF error",
-      { status: error instanceof AppError ? error.status : 400 },
-    );
->>>>>>> a0a6eddbdafbedce864dd23f9febb4f22c1ea86b
   }
 }

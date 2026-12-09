@@ -35,7 +35,7 @@ jest.mock("@/server/services/manufacturing", () => ({}));
 jest.mock("@/server/services/wms", () => ({}));
 
 function grant(...permissions: PermissionCode[]) {
-  tenant.mockResolvedValue({ companyId: "tenant", roleCode: "CUSTOM", permissions: new Set(permissions) });
+  tenant.mockResolvedValue({ companyId: "tenant", roleCode: "CUSTOM", permissions: new Set(permissions), branchIds: [], warehouseIds: [] });
 }
 
 beforeEach(() => {

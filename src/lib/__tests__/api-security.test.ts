@@ -2,7 +2,7 @@ jest.mock("@/lib/auth", () => ({ requirePermission: jest.fn(), requireTenant: je
 jest.mock("@/lib/db", () => ({ prisma: { portalToken: { findMany: jest.fn() }, employee: { findMany: jest.fn() }, attendanceRecord: { findMany: jest.fn() }, leaveRequest: { findMany: jest.fn() } } }));
 jest.mock("@/server/services/portal", () => ({}));
 jest.mock("@/server/services/hr", () => ({}));
-import { requirePermission, requireTenant, assertResourceAccess, requireIdempotencyKey } from "@/lib/auth";
+import { requirePermission, requireTenant } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { GET as portalGet } from "@/app/api/erp/portal/route";
 import { GET as hrGet } from "@/app/api/erp/hr/route";

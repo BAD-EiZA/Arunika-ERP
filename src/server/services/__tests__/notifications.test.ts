@@ -22,34 +22,9 @@ test("notifyUser stores notification and outbox only with email", async () => {
   expect(db.emailOutbox.create).toHaveBeenCalledTimes(1);
 });
 
-test("flushEmailOutbox never marks SENT without SMTP; reports DELIVERY_FAILED", async () => {
-  delete process.env.SMTP_HOST;
-  db.emailOutbox.findMany.mockResolvedValue([{ id: "m1" }]);
-  const res = await flushEmailOutbox("company-a");
-  expect(db.emailOutbox.findMany).toHaveBeenCalledWith({
-    where: { companyId: "company-a", status: { in: ["PENDING", "DELIVERY_FAILED"] } },
-    orderBy: { createdAt: "asc" }, take: 20,
-  });
-  expect(res).toEqual({ processed: 1, sent: 0, failed: 1 });
-  expect(db.emailOutbox.update).toHaveBeenCalledWith({ where: { id: "m1" }, data: expect.objectContaining({
-    status: "DELIVERY_FAILED", sentAt: null, error: "SMTP_HOST is not configured",
-  }) });
-});
-
-test("SMTP_HOST set without transport: still never SENT", async () => {
+test("flushEmailOutbox keeps mail queued while no transport is configured", async () => {
   process.env.SMTP_HOST = "smtp.test";
-  db.emailOutbox.findMany.mockResolvedValue([{ id: "m2", toEmail: "a@b.c", subject: "T", body: "M" }]);
-  const res = await flushEmailOutbox("company-a");
-  expect(res).toEqual({ processed: 1, sent: 0, failed: 1 });
-  expect(db.emailOutbox.update).toHaveBeenCalledWith({ where: { id: "m2" }, data: expect.objectContaining({
-    status: "DELIVERY_FAILED", sentAt: null, error: expect.stringContaining("not implemented"),
-  }) });
-  delete process.env.SMTP_HOST;
-});
-
-test("database update error propagates (never claims delivery)", async () => {
-  delete process.env.SMTP_HOST;
-  db.emailOutbox.findMany.mockResolvedValue([{ id: "m3" }]);
-  db.emailOutbox.update.mockRejectedValue(new Error("db unavailable"));
-  await expect(flushEmailOutbox("company-a")).rejects.toThrow("db unavailable");
+  db.emailOutbox.findMany.mockResolvedValue([{ id: "m1", toEmail: "a@b.c", subject: "T", body: "M" }]);
+  expect(await flushEmailOutbox("company-a")).toEqual({ processed: 0, blocked: true, reason: "EMAIL_TRANSPORT_NOT_CONFIGURED" });
+  expect(db.emailOutbox.update).not.toHaveBeenCalled();
 });
